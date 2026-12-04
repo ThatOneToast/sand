@@ -22,6 +22,7 @@ on:
       - "scripts/validate_language_terrain.py"
       - "scripts/validate_language_debugger.py"
       - "scripts/validate_language_archetypes.py"
+      - "scripts/validate_language_events.py"
       - "sand-core/src/**"
       - "sand-macros/src/**"
       - "sand/src/**"
@@ -315,6 +316,9 @@ jobs:
           python3 scripts/validate_language_archetypes.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-archetypes"
+          python3 scripts/validate_language_events.py \
+            --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
+            --output "target/vanilla-reload/${{ matrix.version }}/language-events"
           mkdir -p "target/vanilla-reload/${{ matrix.version }}/language-authored-tests"
           target/debug/sand lang test sand-lang/tests/fixtures/authored_tests.sand \
             --accept-eula --jar "$SAND_SERVER_JAR" 2>&1 \

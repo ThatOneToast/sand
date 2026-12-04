@@ -1454,9 +1454,11 @@ pub fn completions(analysis: &Analysis, file: FileId, offset: usize) -> Vec<Comp
         Position::AttributeArg { attr, key } => {
             let mut out = attribute_arg_completions(analysis, attr, key.as_deref());
             let definition = match (attr.as_str(), key.as_deref()) {
-                ("on", None) => Some(DefKind::Event),
-                ("on", Some("advancement")) => Some(DefKind::Advancement),
-                ("on", Some("when")) => Some(DefKind::Predicate),
+                ("on" | "after" | "after_any" | "after_all" | "within", None) => {
+                    Some(DefKind::Event)
+                }
+                ("on" | "source", Some("advancement")) => Some(DefKind::Advancement),
+                ("on" | "source", Some("when")) => Some(DefKind::Predicate),
                 _ => None,
             };
             if let Some(kind) = definition {
@@ -2304,6 +2306,7 @@ fn attribute_completions(inner: bool, target: crate::position::AttrTarget) -> Ve
         match target {
             AttrTarget::Function => &["tick", "load", "on", "tag", "player", "test"],
             AttrTarget::ExternFunction => &["player"],
+            AttrTarget::Event => &["source", "after", "after_any", "after_all", "within"],
             AttrTarget::Field => &["clamp"],
             AttrTarget::Other => &[],
         }
@@ -2325,7 +2328,7 @@ fn attribute_arg_completions(
     key: Option<&str>,
 ) -> Vec<Completion> {
     match (attr, key) {
-        ("on", None) => crate::builtins::EVENTS
+        ("on" | "source", None) => crate::builtins::EVENTS
             .iter()
             .map(|(label, set, doc)| Completion {
                 documentation: Some((*doc).into()),

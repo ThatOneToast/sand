@@ -136,6 +136,7 @@ pub(crate) struct Body {
 pub(crate) enum AttrTarget {
     Function,
     ExternFunction,
+    Event,
     Field,
     Other,
 }
@@ -737,6 +738,7 @@ fn attribute_target(after: &str, masked_before: &str) -> AttrTarget {
     let (word, rest) = header_keyword(next);
     match word {
         "fn" => AttrTarget::Function,
+        "event" => AttrTarget::Event,
         "extern" if rest.contains("fn") => AttrTarget::ExternFunction,
         "" => AttrTarget::Function,
         _ => AttrTarget::Other,

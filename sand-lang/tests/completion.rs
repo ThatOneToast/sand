@@ -156,6 +156,15 @@ fn attributes_fit_what_they_are_attached_to() {
         &["tick", "load", "on", "tag", "player", "test"],
     );
     exactly("#[|\nextern \"x:y\" fn ext();", &["player"]);
+    exactly(
+        "#[|\nevent Route;",
+        &["source", "after", "after_any", "after_all", "within"],
+    );
+    exactly(
+        "event Found;\n#[after(|)]\nevent Route;",
+        &["Found", "Route"],
+    );
+
     exactly("#[|\nenum E { A }", &[]);
     exactly("player state S {\n    #[|\n    v: number,\n}", &["clamp"]);
     exactly("#![|", &["pack"]);

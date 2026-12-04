@@ -2445,6 +2445,31 @@ pub const ATTRIBUTES: &[(&str, &str, &str)] = &[
         "Clamp every write to this `number` or `float` field into the range. The declared default is kept until the first write.",
     ),
     (
+        "source",
+        "#[source(jump)]",
+        "Expose a native player event as an authored event for use as a composition parent.",
+    ),
+    (
+        "after",
+        "#[after(Event)]",
+        "Dispatch a composed event when its parent fired for this player in the current cycle.",
+    ),
+    (
+        "after_any",
+        "#[after_any(First, Second)]",
+        "Dispatch once when any listed parent fired for this player in the current cycle.",
+    ),
+    (
+        "after_all",
+        "#[after_all(First, Second)]",
+        "Dispatch once when every listed parent fired for this player in the current cycle.",
+    ),
+    (
+        "within",
+        "#[within(Event, ticks = 20)]",
+        "Require a recent event for this player in addition to the current-cycle occurrence clause.",
+    ),
+    (
         "on",
         "#[on(event)]",
         "Run this function as the player whenever a player event happens, or whenever a custom `event` is emitted (`#[on(Payday)]`). Player events: `join`, `first_join`, `advancement`, `death`, `kill`, `kill_player`, `killed_by`, `use_item`, `craft_item`, `pick_up_item`, `mine_block`, `jump`, `drop_item`, `sleep`, `take_damage`, `deal_damage`, and the `start_*` and `stop_*` transitions for sneaking, sprinting, swimming, and flying.",

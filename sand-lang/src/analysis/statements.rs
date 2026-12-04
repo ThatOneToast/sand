@@ -3556,7 +3556,25 @@ impl Cx {
         let Some(def) = self.expect_path(module, event, &[DefKind::Event], "an event") else {
             return;
         };
-        if !self.event_handlers.contains_key(&def) {
+        if self.event_composition.is_derived(def) {
+            self.error(
+                "event",
+                file,
+                event.span,
+                "a composed event is dispatched by its occurrence clause",
+            );
+            return;
+        }
+        if self.event_composition.native(def).is_some() {
+            self.error(
+                "event",
+                file,
+                event.span,
+                "a native event is dispatched by its source",
+            );
+            return;
+        }
+        if !self.event_handlers.contains_key(&def) && !self.event_composition.needs_player(def) {
             let name = self.defs[def.0].name.clone();
             self.diagnostics.push(
                 Diagnostic::warning(

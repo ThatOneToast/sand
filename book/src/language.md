@@ -2718,6 +2718,39 @@ error[context]: `tick` runs from #[tick] without a player, but it calls `regen`,
 
 Player event handlers (`#[on(...)]`) always run as the player.
 
+### Composing player events
+
+Declare an event with `#[after(Event)]`, `#[after_any(A, B)]`, or
+`#[after_all(A, B)]` to run its handlers once per player during a tick when the
+parent condition holds. A composition can consume events from other
+compositions. References must be acyclic.
+
+```rust,ignore
+event Entered;
+event Supplied;
+
+#[source(jump)]
+event Jumped;
+
+#[after_all(Entered, Supplied)]
+event Ready;
+
+#[after(Jumped)]
+#[within(Ready, ticks = 30)]
+event JumpedWhileReady;
+
+#[on(JumpedWhileReady)]
+fn congratulate() { raw!("say Ready to go"); }
+```
+
+Use `#[source(...)]` to observe a native player event under a declared name.
+It accepts the same filters and predicate guard as `#[on(...)]`.
+A `within` window of one tick covers the current cycle. Larger windows also
+cover the previous ticks while that player is online. A repeated occurrence
+renews its own window. Each player has a separate history. Composed events
+have no payload and dispatch automatically. Emissions from a composition's
+handler are picked up in the next cycle.
+
 ## How Sand compiles
 
 `sand lang build` runs four stages, all in one process with no Cargo build:
@@ -2771,7 +2804,7 @@ command and State models as Rust. Today the language covers:
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
 | Logic | recursive functions, borrowed method receivers, generics, static traits, function values, owned closures, destructuring, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
 | Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, entity properties and checked NBT reads, effects, items, inventory counts, equipment slots, non-player velocity, experience, entity flags, and State archetype lifecycles | advanced archetype property reconciliation and migrations |
-| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, predicate guards, authored advancement completion | additional native triggers and tracked changes |
+| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, or vanilla biome sources, custom dimension rules, custom biome climate and spawn tables, authored ore veins, structure templates, jigsaw pools and structure sets, typed block data literals and copies | more biome sources and terrain feature families |
 | Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars | VFX sequences |
 | Data | custom items, crafting/cooking/stonecutting/smithing upgrade and trim recipes, item/block/entity tags, conditional multi-pool loot, damage types, native world predicates, advancements, written books and notice dialogs | broader triggers, worldgen, interactive dialog flows |

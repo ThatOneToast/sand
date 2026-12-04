@@ -1,0 +1,73 @@
+#![pack(namespace = "event_composition", minecraft = "26.2")]
+
+player state Result {
+    either: number,
+    both: number,
+    nested: number,
+    recent: number,
+    native_hits: number,
+}
+
+event Opened;
+event Crossed;
+event Finished;
+
+advancement RouteBadge { criteria: { paper: { inventory_item: Item::Paper } } }
+
+#[source(advancement = RouteBadge)]
+event Awarded;
+
+#[after(Awarded)]
+event NativeFollowup;
+
+#[on(NativeFollowup)] fn record_native() { Result.native_hits += 1; }
+
+#[after_any(Opened, Crossed)]
+event Either;
+
+#[after_all(Opened, Crossed)]
+event Both;
+
+#[after(Both)]
+event Nested;
+
+#[after(Finished)]
+#[within(Opened, ticks = 3)]
+event Recent;
+
+#[on(Either)] fn record_either() { Result.either += 1; }
+#[on(Both)] fn record_both() { Result.both += 1; }
+#[on(Nested)] fn record_nested() { Result.nested += 1; }
+#[on(Recent)] fn record_recent() { Result.recent += 1; }
+
+pub fn open() { emit Opened(); }
+pub fn cross() { emit Crossed(); }
+pub fn open_and_cross() { emit Opened(); emit Opened(); emit Crossed(); }
+pub fn finish() { emit Finished(); }
+
+pub fn first() {
+    if Result.either == 1 && Result.both == 0 && Result.nested == 0 && Result.recent == 0 {
+        raw!("say __SAND_EVENT_FIRST__");
+    }
+}
+
+pub fn second() {
+    if Result.either == 2 && Result.both == 1 && Result.nested == 1 && Result.recent == 0 {
+        raw!("say __SAND_EVENT_SECOND__");
+    }
+}
+
+pub fn recent() {
+    if Result.either == 2 && Result.both == 1 && Result.nested == 1 && Result.recent == 1 {
+        raw!("say __SAND_EVENT_RECENT__");
+    }
+}
+
+
+pub fn native_hit() {
+    if Result.native_hits == 1 { raw!("say __SAND_EVENT_NATIVE_HIT__"); }
+}
+
+pub fn native_miss() {
+    if Result.native_hits == 0 { raw!("say __SAND_EVENT_NATIVE_MISS__"); }
+}

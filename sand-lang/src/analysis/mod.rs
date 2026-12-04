@@ -36,6 +36,7 @@ fn floor_rem(a: i64, b: i64) -> Option<i64> {
 mod callables;
 mod collections;
 mod continuations;
+mod event_composition;
 mod generics;
 mod resources;
 mod sequence_methods;
@@ -716,6 +717,7 @@ fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analy
         debug_sites: BTreeMap::new(),
         roster_roles: BTreeMap::new(),
         event_handlers: BTreeMap::new(),
+        event_composition: Default::default(),
         handler_attrs: HashSet::new(),
         call_frames: Vec::new(),
         wait_calls: Vec::new(),
@@ -852,6 +854,7 @@ struct Cx {
     roster_roles: BTreeMap<DefId, (pc::FieldReference, DefId)>,
     /// Handlers of each custom event, in declaration order.
     event_handlers: BTreeMap<DefId, Vec<EventHandler>>,
+    event_composition: event_composition::Composition,
     /// `#[on(Event)]` attributes that name a custom event.
     handler_attrs: HashSet<(FileId, Span)>,
     /// Caller and callee of each frame marker, indexed by marker number.
@@ -2743,6 +2746,7 @@ impl Cx {
         let pack = self.pack.clone()?;
         let mut lowerer = Lowering::default();
         self.declare_signatures();
+        self.collect_event_composition();
         self.collect_roster_roles();
         let mut modules = Vec::new();
         for index in 0..self.package.modules.len() {
@@ -2901,6 +2905,9 @@ impl Cx {
                     lowerer.raw = true;
                 }
             }
+        }
+        if let Some(root) = modules.first_mut() {
+            self.append_event_cycle(root);
         }
         let mut requires = Vec::new();
         if lowerer.raw {
@@ -3192,6 +3199,7 @@ impl Cx {
         };
         let slots = self.fn_slots[&def].clone();
         let mut body = Vec::new();
+        self.record_event_occurrence(def, event.name.span, &mut body);
         let mut calls = Vec::new();
         for EventHandler {
             function: handler,
@@ -3256,7 +3264,12 @@ impl Cx {
                 all_calls: calls.clone(),
                 schedules: Vec::new(),
                 forced: None,
-                direct: None,
+                direct: self.event_composition.needs_player(def).then(|| {
+                    (
+                        event.name.span,
+                        "participates in player event composition".into(),
+                    )
+                }),
                 calls,
                 entry: Vec::new(),
                 file,
@@ -3510,8 +3523,16 @@ impl Cx {
                 }
                 ItemKind::Fn(_) => {}
                 ItemKind::Event(event) => {
-                    self.reject_attrs(file, &item);
                     self.lower_event(module, file, event, def, lowerer);
+                    if let Some(hook) = self.event_composition.native(def) {
+                        self.pointers.push((
+                            out.id.to_string(),
+                            format!("/events/{}", out.events.len()),
+                            file,
+                            event.name.span,
+                        ));
+                        out.events.push(hook.clone());
+                    }
                 }
                 ItemKind::ExternFn(_) => {
                     for attr in &item.attrs {

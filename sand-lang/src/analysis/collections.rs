@@ -572,10 +572,17 @@ enum ViewAccess<'a> {
 /// An assignable aggregate or leaf, with frozen indexes for indirect elements.
 pub(super) struct ValueAddress {
     root: pc::FieldReference,
+    projections: Vec<BorrowProjection>,
     ty: Ty,
     cells: Vec<AddressCell>,
     valid: Vec<pc::ScoreComparison>,
     possible: bool,
+}
+
+enum BorrowProjection {
+    Member(String),
+    Index(i32),
+    DynamicIndex,
 }
 #[derive(Clone)]
 struct AddressCell {
@@ -607,29 +614,52 @@ impl Cx {
     ) -> Option<ValueAddress> {
         match expr {
             Expr::Path(_) | Expr::Place(_) => {
-                let reference = if write {
-                    self.receiver_destination(body, expr)?
-                } else {
-                    match expr {
-                        Expr::Path(path)
-                            if path.segments.len() == 1 && path.applications.is_empty() =>
-                        {
-                            let local = Self::lookup_local(body, &path.last().name)?;
-                            body.used.insert(local);
-                            self.references.push(Reference {
-                                file: body.file,
-                                span: path.last().span,
-                                def: local,
-                            });
-                            self.local_ref(local)
+                let (reference, root, projections, ty) = match expr {
+                    Expr::Path(path)
+                        if path.segments.len() == 1 && path.applications.is_empty() =>
+                    {
+                        let local = Self::lookup_local(body, &path.last().name)?;
+                        if write {
+                            if !matches!(
+                                self.defs[local.0].info,
+                                DefInfo::Local { mutable: true, .. }
+                            ) {
+                                self.error(
+                                    "mutability", body.file, path.span,
+                                    "a mutable borrow requires a writable place; declare a local with `let mut`",
+                                );
+                                return None;
+                            }
+                            body.assigned.insert(local);
                         }
-                        Expr::Place(place) => self.place_value(body, place, false)?.reference,
-                        _ => return None,
+                        body.used.insert(local);
+                        self.references.push(Reference {
+                            file: body.file,
+                            span: path.last().span,
+                            def: local,
+                        });
+                        let reference = self.local_ref(local);
+                        (
+                            reference.clone(),
+                            reference,
+                            Vec::new(),
+                            self.type_of(body, expr),
+                        )
                     }
+                    Expr::Place(place) => {
+                        let value = self.place_value(body, place, write)?;
+                        let projections = value
+                            .projections
+                            .into_iter()
+                            .map(BorrowProjection::Member)
+                            .collect();
+                        (value.reference, value.root, projections, value.ty)
+                    }
+                    _ => return None,
                 };
-                let ty = self.type_of(body, expr);
                 Some(ValueAddress {
-                    root: reference.clone(),
+                    root,
+                    projections,
                     ty,
                     cells: vec![AddressCell {
                         target: AddressTarget::Slots(reference),
@@ -683,6 +713,9 @@ impl Cx {
                     };
                 }
                 address.ty = self.field_ty(member);
+                address
+                    .projections
+                    .push(BorrowProjection::Member(field.name.clone()));
                 Some(address)
             }
             Expr::Index(value, index, _) => self.index_address(body, value, index, write, ops),
@@ -801,6 +834,7 @@ impl Cx {
         ));
         let address = ValueAddress {
             root: source.clone(),
+            projections: Vec::new(),
             ty: source_ty,
             possible: true,
             cells: vec![AddressCell {
@@ -819,11 +853,15 @@ impl Cx {
     fn resolved_index_address(
         &mut self,
         body: &mut BodyCx,
-        address: ValueAddress,
+        mut address: ValueAddress,
         index: pc::ScoreOperand,
         span: Span,
         ops: &mut Vec<pc::Operation>,
     ) -> Option<ValueAddress> {
+        address.projections.push(match &index {
+            pc::ScoreOperand::Value(index) => BorrowProjection::Index(*index),
+            pc::ScoreOperand::Field(_) => BorrowProjection::DynamicIndex,
+        });
         if let Some(element) = self.list_element(address.ty) {
             let selected = match index {
                 pc::ScoreOperand::Field(selected) => selected,
@@ -896,6 +934,7 @@ impl Cx {
             });
             return Some(ValueAddress {
                 root: address.root,
+                projections: address.projections,
                 ty: element,
                 cells,
                 valid,
@@ -976,6 +1015,7 @@ impl Cx {
         }
         Some(ValueAddress {
             root: address.root,
+            projections: address.projections,
             ty: element,
             cells,
             valid,
@@ -983,8 +1023,19 @@ impl Cx {
         })
     }
 
-    pub(super) fn same_borrow_root(left: &ValueAddress, right: &ValueAddress) -> bool {
-        left.root.state == right.root.state && left.root.field == right.root.field
+    pub(super) fn borrows_may_overlap(left: &ValueAddress, right: &ValueAddress) -> bool {
+        if left.root.state != right.root.state || left.root.field != right.root.field {
+            return false;
+        }
+        !left
+            .projections
+            .iter()
+            .zip(&right.projections)
+            .any(|(left, right)| match (left, right) {
+                (BorrowProjection::Member(left), BorrowProjection::Member(right)) => left != right,
+                (BorrowProjection::Index(left), BorrowProjection::Index(right)) => left != right,
+                _ => false,
+            })
     }
 
     pub(super) fn address_is_guarded(&self, address: &ValueAddress) -> bool {

@@ -12,6 +12,8 @@ pub(super) struct Method {
 }
 
 pub(super) struct PlaceValue {
+    pub(super) root: pc::FieldReference,
+    pub(super) projections: Vec<String>,
     pub reference: pc::FieldReference,
     pub ty: Ty,
     pub field: DefId,
@@ -633,6 +635,8 @@ impl Cx {
                 place.projections.clone(),
             )
         };
+        let root = reference.clone();
+        let mut members = Vec::with_capacity(projections.len());
         for projection in projections {
             let Some(member) = self.record_member(ty, &projection.name) else {
                 self.error(
@@ -657,6 +661,7 @@ impl Cx {
                 return None;
             }
             reference = child(&reference, &projection.name);
+            members.push(projection.name);
             self.references.push(Reference {
                 file: body.file,
                 span: projection.span,
@@ -667,6 +672,8 @@ impl Cx {
         }
         self.value_slots(&reference, ty);
         Some(PlaceValue {
+            root,
+            projections: members,
             reference,
             ty,
             field,
@@ -758,45 +765,6 @@ impl Cx {
 
     /// Resolve a mutable receiver to existing writable storage. A method call
     /// commits its receiver result after restoring the caller's recursive frame.
-    pub(super) fn receiver_destination(
-        &mut self,
-        body: &mut BodyCx,
-        expr: &Expr,
-    ) -> Option<pc::FieldReference> {
-        match expr {
-            Expr::Path(path) if path.segments.len() == 1 => {
-                let local = Self::lookup_local(body, &path.last().name)?;
-                if !matches!(
-                    self.defs[local.0].info,
-                    DefInfo::Local { mutable: true, .. }
-                ) {
-                    self.error(
-                        "mutability",
-                        body.file,
-                        path.span,
-                        "a mutable borrow requires a writable place; declare a local with `let mut`",
-                    );
-                    return None;
-                }
-                body.assigned.insert(local);
-                body.used.insert(local);
-                self.references.push(Reference {
-                    file: body.file,
-                    span: path.span,
-                    def: local,
-                });
-                Some(self.local_ref(local))
-            }
-            Expr::Place(place) => self
-                .place_value(body, place, true)
-                .map(|value| value.reference),
-            _ => {
-                self.error("receiver", body.file, expr.span(), "a mutable borrow requires a variable or State field; store this value in `let mut` first");
-                None
-            }
-        }
-    }
-
     pub(super) fn finish_borrows(
         &mut self,
         body: &BodyCx,

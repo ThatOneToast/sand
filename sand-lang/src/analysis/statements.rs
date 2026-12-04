@@ -1279,13 +1279,13 @@ impl Cx {
                     let address = self.value_address(body, expr, ops)?;
                     if borrowed
                         .iter()
-                        .any(|(_, other)| Self::same_borrow_root(&address, other))
+                        .any(|(_, other)| Self::borrows_may_overlap(&address, other))
                     {
                         self.error(
                             "borrow",
                             file,
                             expr.span(),
-                            "mutable arguments in one call need distinct storage roots",
+                            "mutable arguments in one call must refer to disjoint storage",
                         );
                         return None;
                     }

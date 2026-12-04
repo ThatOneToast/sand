@@ -1,6 +1,7 @@
 #![pack(namespace = "language_probe", minecraft = "26.2")]
 
 global state Result { calls: number }
+struct Pair { first: number, second: number }
 
 fn add(by: number, target: &mut number) -> number {
     Result.calls += 1;
@@ -13,6 +14,11 @@ fn exchange(first: &mut number, second: &mut number) {
     let old = first;
     first = second;
     second = old;
+}
+
+fn touch(pair: &mut Pair, field: &mut number) {
+    pair.first += 1;
+    field += 1;
 }
 
 fn append_later(items: &mut Vec<number>) {
@@ -41,9 +47,16 @@ pub fn run() {
         head[0] += 1;
     }
     append_later(values);
-    if outcome == 7 && Result.calls == 1 && fixed[0] == 8 && fixed[1] == 13
-        && values.len() == 5 && values[0] == 2 && values[1] == 11
-        && values[2] == 12 && values[3] == 7 && values[4] == 19
+    exchange(fixed[0], fixed[1]);
+    exchange(values[0], values[3]);
+    let mut pair = Pair { first: 21, second: 34 };
+    exchange(pair.first, pair.second);
+    let mut separate = 0;
+    touch(pair, separate);
+    if outcome == 7 && Result.calls == 1 && fixed[0] == 13 && fixed[1] == 8
+        && values.len() == 5 && values[0] == 7 && values[1] == 11
+        && values[2] == 12 && values[3] == 2 && values[4] == 19
+        && pair.first == 35 && pair.second == 21 && separate == 1
     {
         raw!("say __SAND_LANGUAGE_OK__");
     } else {

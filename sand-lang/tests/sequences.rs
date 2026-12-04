@@ -277,7 +277,22 @@ fn mutable_views_reject_overlapping_access_and_explicit_borrows_reject_aliasing(
         (
             "exchange(view[0], head[0]);",
             "exchange(view[0], view[1]);",
-            "distinct storage roots",
+            "must refer to disjoint storage",
+        ),
+        (
+            "exchange(fixed[0], fixed[1]);",
+            "exchange(fixed[0], fixed[index]);",
+            "must refer to disjoint storage",
+        ),
+        (
+            "exchange(pair.first, pair.second);",
+            "exchange(pair.first, pair.first);",
+            "must refer to disjoint storage",
+        ),
+        (
+            "exchange(pair.first, pair.second);",
+            "touch(pair, pair.first);",
+            "must refer to disjoint storage",
         ),
         (
             "let mut values: Vec<number>",

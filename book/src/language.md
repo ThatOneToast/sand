@@ -389,8 +389,10 @@ fn update() {
 
 An `&mut` parameter accepts a writable local, State field, or collection
 element. Sand evaluates the address once and writes back the result on return,
-including early returns. Each mutable argument in one call needs a distinct
-storage root. A local borrow can cross a wait. A borrow of shared State must
+including early returns. Mutable arguments in the same call must be disjoint.
+Separate record fields and distinct constant array or vector indices qualify.
+Sand conservatively checks runtime indices and indices through views for
+overlap. A local borrow can cross a wait. A borrow of shared State must
 complete synchronously. Call functions with borrowed parameters directly.
 
 ### Maps and sets
@@ -2856,7 +2858,7 @@ command and State models as Rust. Today the language covers:
 | --- | --- | --- |
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
 | Logic | recursive functions, borrowed method receivers, generics, static traits, function values, owned closures, destructuring, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
-| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, entity properties and checked NBT reads, effects, items, inventory counts, equipment slots, non-player velocity, experience, entity flags, and State archetype lifecycles | advanced archetype property reconciliation and migrations |
+| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, entity properties and checked NBT reads, effects, items, inventory counts, equipment slots, non-player velocity, experience, entity flags, and State archetype lifecycles, migrations and native flag bindings | advanced archetype property reconciliation |
 | Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, or vanilla biome sources, custom dimension rules, custom biome climate and spawn tables, authored ore veins, structure templates, jigsaw pools and structure sets, typed block data literals and copies | more biome sources and terrain feature families |
 | Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars | VFX sequences |

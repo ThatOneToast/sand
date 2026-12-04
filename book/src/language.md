@@ -1343,6 +1343,28 @@ Versioned archetypes check loaded entities on each tick by default.
 `reconcile_every` sets the interval in ticks and also enables periodic
 component repair for version-one archetypes.
 
+Use `bindings` to give the archetype ownership of native tags and entity flags.
+A conditional tag follows a boolean in one of its State components.
+
+```rust,ignore
+entity state MarkerFlags { charged: bool = false }
+
+archetype ChargedMarker {
+    entity: Entity::ArmorStand,
+    components: [MarkerFlags],
+    bindings: [
+        { entity_tag: "survey_marker" },
+        { entity_tag: "survey_charged", when: MarkerFlags.charged },
+        { native: no_gravity, value: true },
+    ],
+}
+```
+
+Conditional tags refresh on loaded reconciliation ticks. The native flags
+`glowing`, `invulnerable`, `no_gravity`, and `silent` take a boolean value.
+Releasing the archetype removes its owned tags and restores the native defaults
+of its owned flags.
+
 ### Retained entity references
 
 `EntityRef` stores a persistent, pack-owned entity identity in a local, State

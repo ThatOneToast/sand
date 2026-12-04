@@ -3558,6 +3558,14 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
     ),
     f(
         "archetype",
+        "bindings",
+        FieldKind::ResourceId,
+        false,
+        "Native entity tags and flags managed by the archetype.",
+        r#"[{ entity_tag: "${1:charged}", when: ${2:Enemy.charged} }, { native: ${3:glowing}, value: true }]"#,
+    ),
+    f(
+        "archetype",
         "initialize",
         FieldKind::Callback,
         false,

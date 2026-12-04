@@ -1,0 +1,18 @@
+#![pack(namespace = "archetype_bindings", minecraft = "26.2")]
+entity state Memory { charged: bool = false }
+entity state Other { enabled: bool = false }
+
+archetype Sentinel {
+    entity: Entity::ArmorStand,
+    components: [Memory],
+    bindings: [
+        { entity_tag: "sentinel_bound" },
+        { entity_tag: "sentinel_charged", when: Memory.charged },
+        { native: no_gravity, value: true },
+    ],
+}
+
+pub fn attach() { attach_archetype(Sentinel); }
+pub fn charge() { Memory.charged = true; }
+pub fn discharge() { Memory.charged = false; }
+pub fn release() { release_archetype(Sentinel); }

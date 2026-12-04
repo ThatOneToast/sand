@@ -179,3 +179,59 @@ fn archetype_migration_callbacks_are_synchronous_and_versions_form_a_path() {
         );
     }
 }
+
+const BINDINGS: &str = include_str!("fixtures/archetype_bindings.sand");
+
+#[test]
+fn archetype_bindings_use_canonical_native_initialization_reconciliation_and_cleanup() {
+    let analysis = analyze_one(BINDINGS);
+    let pack = compile(&analysis);
+    let commands = pack
+        .resources
+        .iter()
+        .filter(|(path, _)| path.ends_with(".mcfunction"))
+        .map(|(_, text)| std::str::from_utf8(text).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "tag @s add sentinel_bound",
+        "matches 1 run tag @s add sentinel_charged",
+        "matches 1 run tag @s remove sentinel_charged",
+        "data modify entity @s NoGravity set value 1b",
+        "data remove entity @s NoGravity",
+        "tag @s remove sentinel_bound",
+    ] {
+        assert!(commands.contains(expected), "{expected}");
+    }
+    let encoded = serde_json::to_vec(&analysis.program.unwrap()).unwrap();
+    let decoded = Compiler::decode(&encoded, &Default::default()).unwrap();
+    assert_eq!(
+        Compiler::compile(&decoded).unwrap().resources,
+        pack.resources
+    );
+}
+
+#[test]
+fn archetype_bindings_reject_invalid_ownership_and_fields() {
+    for (old, invalid, expected) in [
+        (
+            "sentinel_bound",
+            "__sand.a.fake",
+            "invalid or reserved entity tag",
+        ),
+        (
+            "when: Memory.charged",
+            "when: Other.enabled",
+            "composed entity State",
+        ),
+        ("sentinel_charged", "sentinel_bound", "owned by both"),
+        ("native: no_gravity", "native: health", "expected glowing"),
+    ] {
+        let analysis = analyze_one(&BINDINGS.replacen(old, invalid, 1));
+        let diagnostics = analysis.compile().unwrap_err();
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains(expected)),
+            "{diagnostics:?}"
+        );
+    }
+}

@@ -846,8 +846,10 @@ where
     #[must_use]
     pub fn tag_when(mut self, flag: EntityFlag, binding: TagBinding) -> Self {
         let binding = binding.refresh(RefreshPolicy::WhenSourceChanges);
-        self.properties
-            .push(ArchetypeProperty::ConditionalTag { flag, binding });
+        self.properties.push(ArchetypeProperty::ConditionalTag {
+            flag: ArchetypeTagCondition::State(flag),
+            binding,
+        });
         self
     }
 
@@ -1230,7 +1232,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven tag membership.
     ConditionalTag {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeTagCondition,
         /// Owned tag.
         binding: TagBinding,
     },
@@ -1245,6 +1247,15 @@ pub enum ArchetypeProperty {
     },
     /// Stable typed NBT property.
     Nbt(EntityNbtBinding),
+}
+
+/// A resolved flag used by a native archetype tag.
+#[derive(Debug, Clone)]
+pub enum ArchetypeTagCondition {
+    /// A flag defined by a statically declared State component.
+    State(EntityFlag),
+    /// The validated objective of a portable entity State flag.
+    Portable(String),
 }
 
 fn is_living<K: KnownEntityKind>() -> bool {
@@ -1298,6 +1309,7 @@ impl ArchetypeDefinition {
         initialize: Option<FunctionId>,
         cleanup: Option<FunctionId>,
         components: Vec<ArchetypeComponent>,
+        properties: Vec<ArchetypeProperty>,
     ) -> Self {
         Self {
             id: source.id.clone(),
@@ -1324,7 +1336,7 @@ impl ArchetypeDefinition {
             migrations: source.migrations.clone(),
             derivations: Vec::new(),
             transitions: Vec::new(),
-            properties: Vec::new(),
+            properties,
             components,
         }
     }
@@ -3942,22 +3954,28 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalTag { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
-                definition,
-                format!("property[{index}] conditional tag"),
-                &flag.field_reference(),
-            )?;
-            sources.push(flag.dirty_objective());
+            let objective = match flag {
+                ArchetypeTagCondition::State(flag) => {
+                    fields.resolve_reference(
+                        definition,
+                        format!("property[{index}] conditional tag"),
+                        &flag.field_reference(),
+                    )?;
+                    sources.push(flag.dirty_objective());
+                    flag.objective()
+                }
+                // Portable validation already checks the field type and
+                // component membership before resolving the objective.
+                ArchetypeTagCondition::Portable(objective) => objective.clone(),
+            };
             (
                 vec![
                     format!(
-                        "execute if score @s {} matches 1 run tag @s add {}",
-                        flag.objective(),
+                        "execute if score @s {objective} matches 1 run tag @s add {}",
                         binding.tag().as_str()
                     ),
                     format!(
-                        "execute unless score @s {} matches 1 run tag @s remove {}",
-                        flag.objective(),
+                        "execute unless score @s {objective} matches 1 run tag @s remove {}",
                         binding.tag().as_str()
                     ),
                 ],

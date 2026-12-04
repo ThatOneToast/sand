@@ -2585,9 +2585,15 @@ impl Lower<'_> {
         load: &mut Vec<LifecycleCommand>,
         tick: &mut Vec<LifecycleCommand>,
     ) -> Result<PrivateObjectives, Vec<Diagnostic>> {
-        use crate::entity::archetype::{
-            ArchetypeComponent, ArchetypeDefinition, compile_definitions,
+        use crate::entity::{
+            EntityNbtBinding, EntityNbtValue, EntityTag, OwnershipPolicy, RefreshPolicy,
+            TagBinding,
+            archetype::{
+                ArchetypeComponent, ArchetypeDefinition, ArchetypeProperty, ArchetypeTagCondition,
+                compile_definitions,
+            },
         };
+        use sand_components::effect::Ticks;
         let mut owners = BTreeMap::new();
         let mut definitions = Vec::new();
         let callback = |function: &FunctionReference| {
@@ -2611,11 +2617,37 @@ impl Lower<'_> {
                         )
                     })
                     .collect();
+                let properties = source
+                    .bindings
+                    .iter()
+                    .map(|binding| match binding {
+                        ArchetypeBinding::Tag { name, when } => {
+                            let tag = EntityTag::new(name).expect("validated entity tag");
+                            let binding = TagBinding::new(tag).ownership(OwnershipPolicy::Exact);
+                            match when {
+                                Some(field) => ArchetypeProperty::ConditionalTag {
+                                    flag: ArchetypeTagCondition::Portable(state_objective(
+                                        &field.state.to_string(),
+                                        &field.field,
+                                    )),
+                                    binding: binding.refresh(RefreshPolicy::Every(Ticks::new(1))),
+                                },
+                                None => ArchetypeProperty::Tag(binding),
+                            }
+                        }
+                        ArchetypeBinding::NativeFlag { property, value } => ArchetypeProperty::Nbt(
+                            EntityNbtBinding::new(*property, EntityNbtValue::Boolean(*value))
+                                .ownership(OwnershipPolicy::Exact)
+                                .refresh(RefreshPolicy::Initialize),
+                        ),
+                    })
+                    .collect();
                 definitions.push(ArchetypeDefinition::portable(
                     source,
                     source.initialize.as_ref().map(callback),
                     source.cleanup.as_ref().map(callback),
                     components,
+                    properties,
                 ));
             }
         }

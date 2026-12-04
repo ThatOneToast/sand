@@ -2232,6 +2232,65 @@
       ],
       "description": "A number supplied to a command: a constant or a scaled State field."
     },
+    "ArchetypeBinding": {
+      "description": "Native tags and boolean entity properties managed by an archetype.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Own a native entity tag, optionally gated by State.",
+          "properties": {
+            "kind": {
+              "const": "tag",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name of the tag.",
+              "type": "string"
+            },
+            "when": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FieldReference"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional boolean field of a composed entity State."
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set a stable native entity flag.",
+          "properties": {
+            "kind": {
+              "const": "native_flag",
+              "type": "string"
+            },
+            "property": {
+              "$ref": "#/$defs/EntityNbtProperty",
+              "description": "Typed native flag."
+            },
+            "value": {
+              "description": "Value assigned at initialization.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "property",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ArchetypeCommand": {
       "description": "One entity archetype lifecycle operation.",
       "oneOf": [
@@ -4314,6 +4373,13 @@
             "null"
           ]
         },
+        "bindings": {
+          "description": "Tags and native entity properties owned by the archetype.",
+          "items": {
+            "$ref": "#/$defs/ArchetypeBinding"
+          },
+          "type": "array"
+        },
         "cleanup": {
           "anyOf": [
             {
@@ -4496,6 +4562,61 @@
         {
           "const": "on_fire",
           "description": "Burning.",
+          "type": "string"
+        }
+      ]
+    },
+    "EntityNbtProperty": {
+      "description": "Stable, typed native entity-NBT properties supported by Sand.\n\n# Context\nStable, typed native entity-NBT properties supported by Sand. These variants describe property identity and wire type. Capability and profile validation still occurs before export. In particular, mutable entity-NBT writes are not safe for players.\n\n# Minecraft behavior\nThese variants describe property identity and wire type. Capability and profile validation still occurs before export. In particular, mutable entity-NBT writes are not safe for players.\n\n# Use when\n- Defining or using typed entity behavior in a Sand datapack\n\n# Avoid when\n- Inspecting generated objectives, functions, or compiler lowering plans\n\n# Example\n```rust,ignore\nuse sand::entity::EntityNbtProperty;\n```\nStable, typed native entity-NBT properties supported by Sand.\n\nThese variants describe property identity and wire type. Capability and\nprofile validation still occurs before export. In particular, mutable\nentity-NBT writes are not safe for players.",
+      "oneOf": [
+        {
+          "const": "silent",
+          "description": "`Silent` byte.\n`Silent` byte.",
+          "type": "string"
+        },
+        {
+          "const": "invulnerable",
+          "description": "`Invulnerable` byte.\n`Invulnerable` byte.",
+          "type": "string"
+        },
+        {
+          "const": "no_gravity",
+          "description": "`NoGravity` byte.\n`NoGravity` byte.",
+          "type": "string"
+        },
+        {
+          "const": "persistent",
+          "description": "`PersistenceRequired` byte for supported mobs.\n`PersistenceRequired` byte for supported mobs.",
+          "type": "string"
+        },
+        {
+          "const": "glowing",
+          "description": "`Glowing` byte.\n`Glowing` byte.",
+          "type": "string"
+        },
+        {
+          "const": "fire_ticks",
+          "description": "`Fire` signed short counter.\n`Fire` signed short counter.",
+          "type": "string"
+        },
+        {
+          "const": "fall_distance",
+          "description": "`FallDistance` float.\n`FallDistance` float.",
+          "type": "string"
+        },
+        {
+          "const": "air_ticks",
+          "description": "`Air` signed short counter.\n`Air` signed short counter.",
+          "type": "string"
+        },
+        {
+          "const": "frozen_ticks",
+          "description": "`TicksFrozen` integer counter.\n`TicksFrozen` integer counter.",
+          "type": "string"
+        },
+        {
+          "const": "absorption",
+          "description": "`AbsorptionAmount` float on living entities.\n`AbsorptionAmount` float on living entities.",
           "type": "string"
         }
       ]

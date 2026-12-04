@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Check Sand archetype bindings on live entities on Minecraft 26.2."""
+
+import argparse
+from pathlib import Path
+import subprocess
+import time
+
+from validate_world_gameplay import WorldGameplayHarness
+from vanilla_reload_harness import ValidationFailure
+
+
+class ArchetypeHarness(WorldGameplayHarness):
+    def eventually(self, name, condition):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            marker = f"__SAND_WORLD_{name}_OK__"
+            if self.passed(name, f"execute {condition} run say {marker}"):
+                return
+            time.sleep(0.1)
+        raise ValidationFailure(name, f"condition did not become true: {condition}")
+
+    def run_client(self):
+        self.load_test_chunk("minecraft:overworld")
+        for name, x in [("binding_a", 0), ("binding_b", 2)]:
+            self.send(f'summon minecraft:armor_stand {x} 120 0 {{Tags:["{name}"],NoGravity:0b}}')
+            self.send(f"execute as @e[tag={name},limit=1] run function archetype_bindings:attach")
+        self.check("TAG", "if entity @e[tag=binding_a,tag=sentinel_bound]")
+        self.check("NATIVE", "if data entity @e[tag=binding_a,limit=1] {NoGravity:1b}")
+
+        self.send("execute as @e[tag=binding_a,limit=1] run function archetype_bindings:charge")
+        self.eventually("CHARGED", "if entity @e[tag=binding_a,tag=sentinel_charged]")
+        self.check("OTHER", "if entity @e[tag=binding_b,tag=sentinel_bound,tag=!sentinel_charged]")
+        self.send("execute as @e[tag=binding_a,limit=1] run function archetype_bindings:discharge")
+        self.eventually("DISCHARGED", "if entity @e[tag=binding_a,tag=!sentinel_charged]")
+
+        self.send("execute as @e[tag=binding_a,limit=1] run function archetype_bindings:release")
+        self.check("RELEASED_TAG", "if entity @e[tag=binding_a,tag=!sentinel_bound]")
+        self.check("RELEASED_NATIVE", "unless data entity @e[tag=binding_a,limit=1] {NoGravity:1b}")
+        self.check("OTHER_KEPT", "if data entity @e[tag=binding_b,limit=1] {NoGravity:1b}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--jar", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--java", default="java")
+    args = parser.parse_args()
+    root = args.output.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    fixture = Path(__file__).resolve().parents[1] / "sand-lang/tests/fixtures/archetype_bindings.sand"
+    pack = root / "pack"
+    subprocess.run(
+        [str(args.binary.resolve()), "lang", "build", str(fixture), "--output", str(pack)],
+        check=True,
+        timeout=60,
+    )
+    harness = ArchetypeHarness(argparse.Namespace(
+        version="26.2", pack=str(pack), jar=args.jar.resolve(), output=str(root / "logs"),
+        java=args.java, timeout=120, op_player=None, client_command=None,
+    ))
+    try:
+        harness.run()
+    except ValidationFailure as error:
+        print(f"FAILED: {error.phase}: {error}\nlog: {harness.log_path}")
+        return 1
+    print(f"PASSED: native archetype bindings on vanilla 26.2; log: {harness.log_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

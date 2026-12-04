@@ -1,6 +1,6 @@
 //! Owned portable data resources: custom items, recipes, and registry tags.
 use super::{FieldReference, FunctionReference, ScoreOperand, TextPart, Weather};
-use crate::entity::Migration;
+use crate::entity::{EntityNbtProperty, Migration};
 use sand_components::{EntityTypeId, MobCategory, ResourceLocation, SpawnCost, SpawnEntry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -835,7 +835,7 @@ impl JigsawStructure {
  minecraft = "Uses the canonical entity archetype compiler to generate initialization, ownership markers and cleanup.",
  use_when = ["Summoning or adopting entities with reusable State behavior"],
  avoid_when = ["Only adding a vanilla entity with no retained State or lifecycle callbacks"],
- fields(id = "Archetype identity.", entity = "Native entity kind.", components = "Entity State IDs in attachment order.", adopt_every = "Optional cadence for automatically adopting loaded matching entities.", initialize = "Callback after attaching State.", cleanup = "Callback before releasing State.", version = "Current archetype version.", migrations = "Ordered upgrade callbacks.", reconcile_every = "Optional loaded-entity reconciliation cadence."),
+ fields(id = "Archetype identity.", entity = "Native entity kind.", components = "Entity State IDs in attachment order.", adopt_every = "Optional cadence for automatically adopting loaded matching entities.", initialize = "Callback after attaching State.", cleanup = "Callback before releasing State.", version = "Current archetype version.", migrations = "Ordered upgrade callbacks.", reconcile_every = "Optional loaded-entity reconciliation cadence.", bindings = "Owned native tags and entity properties."),
  example = "use sand::advanced::compiler::EntityArchetypeDefinition;",
 )]
 pub struct EntityArchetypeDefinition {
@@ -870,6 +870,62 @@ pub struct EntityArchetypeDefinition {
     /// Optional interval between reconciliation passes, in ticks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconcile_every: Option<u32>,
+    /// Tags and native entity properties owned by the archetype.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<ArchetypeBinding>,
+}
+
+/// Native tags and boolean entity properties managed by an archetype.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[sand_macros::api(
+ registry = sand_api_contract, path = "sand::advanced::compiler::ArchetypeBinding", module = "sand::advanced::compiler",
+ summary = "Native tags and boolean entity properties managed by an archetype.",
+ context = "Bindings are applied at initialization and repaired through canonical archetype reconciliation.",
+ minecraft = "Materializes native entity tags and typed NBT flags. Removing the archetype releases these properties.",
+ use_when = ["Projecting an archetype's State or defaults into native entity behavior"],
+ avoid_when = ["Recording gameplay data referenced exclusively by Sand functions"],
+ example = "use sand::advanced::compiler::ArchetypeBinding;",
+ variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag."),
+ variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization.")),
+)]
+pub enum ArchetypeBinding {
+    /// Own a native entity tag, optionally gated by State.
+    Tag {
+        /// Name of the tag.
+        name: String,
+        /// Optional boolean field of a composed entity State.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<FieldReference>,
+    },
+    /// Set a stable native entity flag.
+    NativeFlag {
+        /// Typed native flag.
+        property: EntityNbtProperty,
+        /// Value assigned at initialization.
+        value: bool,
+    },
+}
+
+impl ArchetypeBinding {
+    pub(in crate::compiler::program) fn valid_tag(name: &str) -> bool {
+        !name.starts_with("__sand.")
+            && !name.is_empty()
+            && name.len() <= 1024
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-+".contains(&byte))
+    }
+
+    pub(in crate::compiler::program) fn valid_native_flag(property: EntityNbtProperty) -> bool {
+        matches!(
+            property,
+            EntityNbtProperty::Glowing
+                | EntityNbtProperty::Invulnerable
+                | EntityNbtProperty::NoGravity
+                | EntityNbtProperty::Silent
+        )
+    }
 }
 
 fn initial_archetype_version() -> u32 {

@@ -12,6 +12,13 @@
         "null"
       ]
     },
+    "bindings": {
+      "description": "Tags and native entity properties owned by the archetype.",
+      "items": {
+        "$ref": "defs-ArchetypeBinding.schema.json"
+      },
+      "type": "array"
+    },
     "cleanup": {
       "anyOf": [
         {

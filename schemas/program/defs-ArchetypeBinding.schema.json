@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Native tags and boolean entity properties managed by an archetype.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "description": "Own a native entity tag, optionally gated by State.",
+      "properties": {
+        "kind": {
+          "const": "tag",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the tag.",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean field of a composed entity State."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Set a stable native entity flag.",
+      "properties": {
+        "kind": {
+          "const": "native_flag",
+          "type": "string"
+        },
+        "property": {
+          "$ref": "defs-EntityNbtProperty.schema.json",
+          "description": "Typed native flag."
+        },
+        "value": {
+          "description": "Value assigned at initialization.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "property",
+        "value"
+      ],
+      "type": "object"
+    }
+  ]
+}

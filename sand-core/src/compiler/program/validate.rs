@@ -1693,6 +1693,49 @@ pub(super) fn validate(
                     );
                 }
             }
+            if archetype.bindings.len() > 32 {
+                push(
+                    format!("{ptr}/bindings"),
+                    "an archetype supports at most 32 native bindings".into(),
+                );
+            }
+            for (index, binding) in archetype.bindings.iter().enumerate() {
+                let pointer = format!("{ptr}/bindings/{index}");
+                match binding {
+                    ArchetypeBinding::Tag { name, when } => {
+                        if !ArchetypeBinding::valid_tag(name) {
+                            push(
+                                format!("{pointer}/name"),
+                                format!("invalid or reserved entity tag `{name}`"),
+                            );
+                        }
+                        if let Some(when) = when
+                            && (!archetype.components.contains(&when.state)
+                                || !program
+                                    .modules
+                                    .iter()
+                                    .flat_map(|module| &module.states)
+                                    .any(|state| {
+                                        state.id == when.state
+                                            && state.scope == "entity"
+                                            && state.fields.iter().any(|field| {
+                                                field.name == when.field && !field.timer
+                                            })
+                                    }))
+                        {
+                            push(format!("{pointer}/when"), "a conditional tag requires a score field of a composed entity State".into());
+                        }
+                    }
+                    ArchetypeBinding::NativeFlag { property, .. } => {
+                        if !ArchetypeBinding::valid_native_flag(*property) {
+                            push(
+                                format!("{pointer}/property"),
+                                "expected a supported boolean native entity property".into(),
+                            );
+                        }
+                    }
+                }
+            }
         }
         for (index, status) in module.status_effects.iter().enumerate() {
             let ptr = format!("/status_effects/{index}");

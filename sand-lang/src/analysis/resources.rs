@@ -2351,6 +2351,10 @@ impl Cx {
                 ));
             }
         }
+        let bindings = match get("bindings") {
+            Some(field) => self.data_archetype_bindings(module, file, &field.value)?,
+            None => Vec::new(),
+        };
         let mut callback =
             |name| get(name).and_then(|field| self.data_callback(module, file, &field.value));
         Some(pc::EntityArchetypeDefinition {
@@ -2363,7 +2367,90 @@ impl Cx {
             version,
             migrations,
             reconcile_every,
+            bindings,
         })
+    }
+
+    fn data_archetype_bindings(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        value: &DataValue,
+    ) -> Option<Vec<pc::ArchetypeBinding>> {
+        use sand::entity::EntityNbtProperty;
+        let DataValue::Array(entries, _) = value else {
+            self.error(
+                "archetype",
+                file,
+                value.span(),
+                "expected an array of native bindings",
+            );
+            return None;
+        };
+        entries
+            .iter()
+            .map(|entry| {
+                let fields = self.data_object_fields(
+                    file,
+                    entry,
+                    "archetype binding",
+                    &[],
+                    &["entity_tag", "when", "native", "value"],
+                )?;
+                match (fields.get("entity_tag"), fields.get("native")) {
+                    (Some(name), None) if !fields.contains_key("value") => {
+                        let name = self.data_label_name(file, name, "archetype", "entity tag")?;
+                        let when = match fields.get("when") {
+                            Some(field) => Some(self.data_boolean_state(module, file, field)?),
+                            None => None,
+                        };
+                        Some(pc::ArchetypeBinding::Tag { name, when })
+                    }
+                    (None, Some(property)) if !fields.contains_key("when") => {
+                        let expr = self.data_expr(file, property, "a native entity flag name")?;
+                        let property = match expr {
+                            Expr::Path(path) if path.segments.len() == 1 => {
+                                match path.last().name.as_str() {
+                                    "glowing" => Some(EntityNbtProperty::Glowing),
+                                    "invulnerable" => Some(EntityNbtProperty::Invulnerable),
+                                    "no_gravity" => Some(EntityNbtProperty::NoGravity),
+                                    "silent" => Some(EntityNbtProperty::Silent),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        };
+                        let Some(property) = property else {
+                            self.error(
+                                "archetype",
+                                file,
+                                expr.span(),
+                                "expected glowing, invulnerable, no_gravity, or silent",
+                            );
+                            return None;
+                        };
+                        let Some(value) = fields.get("value") else {
+                            self.error(
+                                "archetype",
+                                file,
+                                entry.span(),
+                                "a native flag binding needs `value`",
+                            );
+                            return None;
+                        };
+                        Some(pc::ArchetypeBinding::NativeFlag {
+                            property,
+                            value: self.data_bool(file, value)?,
+                        })
+                    }
+                    _ => {
+                        self.error("archetype", file, entry.span(),
+                        "use either `entity_tag` with optional `when`, or `native` with `value`");
+                        None
+                    }
+                }
+            })
+            .collect()
     }
 
     pub(super) fn collect_roster_roles(&mut self) {
@@ -2902,7 +2989,12 @@ impl Cx {
     ) -> Option<pc::FieldReference> {
         let expr = self.data_expr(file, value, "a boolean State field")?;
         let Expr::Place(place) = expr else {
-            self.error("menu", file, value.span(), "expected a boolean State field");
+            self.error(
+                "state",
+                file,
+                value.span(),
+                "expected a boolean State field",
+            );
             return None;
         };
         let (state, field, ty) = self.resolve_place(module, file, place)?;

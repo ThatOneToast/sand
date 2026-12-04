@@ -23,15 +23,16 @@ pub use operation::{
     SessionCommand, VfxCue,
 };
 pub use resources::{
-    AbilityCost, AbilityDefinition, Advancement, AdvancementCriterion, AdvancementDisplay, BossBar,
-    BossBarColor, BossBarStyle, CheckpointDefinition, CheckpointFieldPair, CombatCritical,
-    CombatDefinition, CookingMethod, CustomBiome, CustomItem, DimensionDefinition, EncounterAttack,
-    EncounterDefinition, EntityArchetypeDefinition, FlatDimension, HudBossBar, HudDefinition,
-    InventoryTransferDefinition, JigsawStructure, JobDefinition, LootItem, LootPool, LootTable,
-    MenuChoice, MenuDefinition, MenuView, NoiseDimension, NoticeDialog, OreFeatureDefinition,
-    ProgressionBranch, ProgressionDefinition, ProgressionObjective, ProjectileDefinition, Rarity,
-    Recipe, RecipeOutput, ResourceTag, RosterDefinition, SceneContent, SceneDefinition,
-    SceneKeyframe, ScenePart, SessionDefinition, StateCooldown, StatusEffectDefinition, TagKind,
-    TemplatePoolDefinition, TemplatePoolPiece, WorldPredicate, WrittenBookContent,
+    AbilityCost, AbilityDefinition, Advancement, AdvancementCriterion, AdvancementDisplay,
+    ArchetypeBinding, BossBar, BossBarColor, BossBarStyle, CheckpointDefinition,
+    CheckpointFieldPair, CombatCritical, CombatDefinition, CookingMethod, CustomBiome, CustomItem,
+    DimensionDefinition, EncounterAttack, EncounterDefinition, EntityArchetypeDefinition,
+    FlatDimension, HudBossBar, HudDefinition, InventoryTransferDefinition, JigsawStructure,
+    JobDefinition, LootItem, LootPool, LootTable, MenuChoice, MenuDefinition, MenuView,
+    NoiseDimension, NoticeDialog, OreFeatureDefinition, ProgressionBranch, ProgressionDefinition,
+    ProgressionObjective, ProjectileDefinition, Rarity, Recipe, RecipeOutput, ResourceTag,
+    RosterDefinition, SceneContent, SceneDefinition, SceneKeyframe, ScenePart, SessionDefinition,
+    StateCooldown, StatusEffectDefinition, TagKind, TemplatePoolDefinition, TemplatePoolPiece,
+    WorldPredicate, WrittenBookContent,
 };
 pub use state::{DataField, FieldReference, ScoreComparison, ScoreField, State};

@@ -532,6 +532,12 @@ impl Analysis {
         self.origins.get(&def).copied().unwrap_or(def)
     }
 
+    /// Compiler slot shared by source tools and the portable continuation frame.
+    pub fn local_slot(&self, id: DefId) -> Option<String> {
+        let def = self.defs.get(id.0)?;
+        matches!(def.info, DefInfo::Local { .. }).then(|| local_slot(id, &def.name))
+    }
+
     /// Definition by id.
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0]
@@ -6053,6 +6059,10 @@ fn latest_target() -> String {
 
 fn origin(file: FileId, span: Span) -> serde_json::Value {
     serde_json::json!({ "file": file.0, "start": span.start, "end": span.end })
+}
+
+fn local_slot(id: DefId, name: &str) -> String {
+    format!("v{}_{name}", id.0)
 }
 
 fn op_at(action: pc::Action, file: FileId, span: Span) -> pc::Operation {

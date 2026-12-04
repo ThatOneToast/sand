@@ -22,6 +22,7 @@ impl Lower<'_> {
         resume: &str,
         ticks: &ScoreOperand,
         push: Vec<Cmd>,
+        fields: &[FieldReference],
         group: Option<&str>,
         origin: Option<&serde_json::Value>,
     ) -> Result<Vec<Cmd>, Vec<Diagnostic>> {
@@ -96,6 +97,8 @@ impl Lower<'_> {
             site: admit,
             group: group.map(str::to_owned),
             command: format!("data get storage {queue}"),
+            frame_query: Some(format!("data get storage {queue}.pending[0].frame")),
+            frame_fields: fields.to_vec(),
             origin: origin.cloned(),
         });
         self.server_waits.push(ServerWait {

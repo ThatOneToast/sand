@@ -533,7 +533,9 @@ environment. For example, save this as `.zed/debug.json`:
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
 paused invocations at that site. Step Over runs to the next instrumented line
 that an invocation reaches. The adapter displays the source location of a
-paused continuation. Minecraft keeps ticking during the debug session.
+paused continuation. For server breakpoints, the Locals scope shows named
+scalar locals retained in the first pending continuation at that site.
+Minecraft keeps ticking during the debug session.
 
 
 

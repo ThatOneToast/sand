@@ -196,7 +196,7 @@ impl Cx {
     }
 
     fn local_slot_name(&self, def: DefId) -> String {
-        format!("v{}_{}", def.0, self.defs[def.0].name)
+        super::local_slot(def, &self.defs[def.0].name)
     }
 
     pub(super) fn local_ref(&mut self, def: DefId) -> pc::FieldReference {

@@ -160,6 +160,10 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.send("function line_debug:run")
                 dap.event("stopped")
                 self.assert_frame(dap, 5)
+                scopes = dap.request("scopes", {"frameId": 1})["scopes"]
+                variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
+                if not any(item["name"] == "local" and item["value"] == "41" for item in variables):
+                    raise ValidationFailure("debug adapter", f"expected retained local = 41, got {variables}")
                 self.wait_value(0)
                 dap.request("next", {"threadId": 1})
                 dap.event("continued")

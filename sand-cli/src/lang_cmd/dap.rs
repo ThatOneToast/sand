@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 const THREAD: u32 = 1;
+const LOCALS: u32 = 1;
 
 #[derive(Deserialize)]
 struct Request {
@@ -65,6 +66,18 @@ struct Site {
     arm: String,
     release: String,
     probes: Vec<String>,
+    frames: Vec<FrameProbe>,
+}
+
+struct FrameProbe {
+    pending: String,
+    variables: Vec<LocalProbe>,
+}
+
+struct LocalProbe {
+    name: String,
+    command: String,
+    ty: sand_lang::Ty,
 }
 
 struct Session {
@@ -109,13 +122,53 @@ impl Session {
             let source = &analysis.package.files[file.0];
             let position = source.lines.utf16(span.start);
             let group = format!("breakpoint_{label}");
-            let probes = probes
+            let matching = probes
                 .iter()
-                .filter(|probe| probe.group.as_deref() == Some(&group))
-                .map(|probe| pending_probe(&probe.command))
-                .collect::<Result<Vec<_>>>()?;
+                .filter(|probe| probe.group.as_deref() == Some(&group));
+            let mut frames = Vec::new();
+            let mut pending = Vec::new();
+            let locals: std::collections::BTreeMap<_, _> = analysis
+                .local_scopes
+                .iter()
+                .filter(|(local_file, extent, _)| local_file == file && extent.contains(span.start))
+                .filter_map(|(_, _, id)| {
+                    let def = analysis.def(*id);
+                    let sand_lang::DefInfo::Local { ty, .. } = def.info else {
+                        return None;
+                    };
+                    Some((analysis.local_slot(*id)?, (&def.name, ty)))
+                })
+                .collect();
+            for probe in matching {
+                let test = pending_probe(&probe.command)?;
+                pending.push(test.clone());
+                let Some(query) = &probe.frame_query else {
+                    continue;
+                };
+                let variables = probe
+                    .frame_fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, field)| {
+                        let name = field
+                            .field
+                            .strip_prefix("__sand_data_")
+                            .unwrap_or(&field.field);
+                        let (name, ty) = locals.get(name)?;
+                        Some(LocalProbe {
+                            name: name.to_string(),
+                            command: format!("{query}.f{index}"),
+                            ty: *ty,
+                        })
+                    })
+                    .collect();
+                frames.push(FrameProbe {
+                    pending: test,
+                    variables,
+                });
+            }
             ensure!(
-                !probes.is_empty(),
+                !pending.is_empty(),
                 "breakpoint `{label}` has no compiled wait"
             );
             sites.push(Site {
@@ -125,7 +178,8 @@ impl Session {
                 column: position.col + 1,
                 arm: breakpoint_control(&analysis, label, true)?,
                 release: breakpoint_control(&analysis, label, false)?,
-                probes,
+                probes: pending,
+                frames,
             });
         }
         sites.sort_by(|left, right| {
@@ -268,6 +322,61 @@ impl Session {
         self.sync()
     }
 
+    fn scopes(&self) -> Value {
+        let frames = self.stopped.is_some_and(|id| {
+            self.sites[id]
+                .frames
+                .iter()
+                .any(|frame| !frame.variables.is_empty())
+        });
+        if frames {
+            json!({ "scopes": [{ "name": "Locals", "presentationHint": "locals",
+                "variablesReference": LOCALS, "expensive": false }] })
+        } else {
+            json!({ "scopes": [] })
+        }
+    }
+
+    fn variables(&mut self, reference: &Value) -> Result<Value> {
+        ensure!(
+            reference.as_u64() == Some(u64::from(LOCALS)),
+            "unknown variable scope"
+        );
+        let site = &self.sites[self.stopped.context("execution is running")?];
+        for frame in &site.frames {
+            if !self
+                .console
+                .query(&frame.pending)?
+                .starts_with("Test passed")
+            {
+                continue;
+            }
+            let mut variables = Vec::new();
+            for local in &frame.variables {
+                let response = self.console.query(&local.command)?;
+                let Some((_, raw)) = response.split_once(" has the following contents: ") else {
+                    continue;
+                };
+                let value = match local.ty {
+                    sand_lang::Ty::Bool => match raw {
+                        "0" => "false".into(),
+                        "1" => "true".into(),
+                        _ => raw.into(),
+                    },
+                    sand_lang::Ty::Float => raw.parse::<i32>().map_or_else(
+                        |_| raw.into(),
+                        |score| (f64::from(score) / 1000.0).to_string(),
+                    ),
+                    _ => raw.to_owned(),
+                };
+                variables
+                    .push(json!({ "name": local.name, "value": value, "variablesReference": 0 }));
+            }
+            return Ok(json!({ "variables": variables }));
+        }
+        Ok(json!({ "variables": [] }))
+    }
+
     fn stack_trace(&self) -> Value {
         let frames = self
             .stopped
@@ -405,7 +514,8 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
         "configurationDone" => Ok(json!({})),
         "threads" => Ok(json!({ "threads": [{ "id": THREAD, "name": "Sand datapack" }] })),
         "stackTrace" => Ok(session.stack_trace()),
-        "scopes" => Ok(json!({ "scopes": [] })),
+        "scopes" => Ok(session.scopes()),
+        "variables" => session.variables(&request.arguments["variablesReference"]),
         "continue" => {
             session.resume(false)?;
             Ok(json!({ "allThreadsContinued": true }))

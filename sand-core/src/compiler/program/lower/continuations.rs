@@ -81,6 +81,7 @@ impl Lower<'_> {
                 &resume,
                 ticks,
                 push,
+                fields,
                 group,
                 origin,
             );
@@ -91,6 +92,8 @@ impl Lower<'_> {
             site: id.to_string(),
             group: group.map(str::to_owned),
             command: format!("data get storage {ledger} active"),
+            frame_query: None,
+            frame_fields: fields.to_vec(),
             origin: origin.cloned(),
         });
 

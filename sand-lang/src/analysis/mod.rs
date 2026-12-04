@@ -646,15 +646,41 @@ pub fn snake_case(name: &str) -> String {
 
 /// Analyse a loaded package.
 pub fn analyze(package: Package) -> Analysis {
-    analyze_mode(package, false)
+    analyze_mode(package, false, &[])
 }
 
 /// Lower a package with its discovered test entry points enabled.
 pub fn analyze_tests(package: Package) -> Analysis {
-    analyze_mode(package, true)
+    analyze_mode(package, true, &[])
 }
 
-fn analyze_mode(package: Package, test_mode: bool) -> Analysis {
+/// A request to pause before the first executable statement on a source line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebugLine {
+    /// Package file holding the statement.
+    pub file: FileId,
+    /// One-based source line.
+    pub line: std::num::NonZeroU32,
+    /// Use a server-owned wait. Otherwise the pause retains its executing entity.
+    pub server: bool,
+}
+
+/// Analyse a debug build with extra breakpoints while keeping original source locations.
+///
+/// Use [`Analysis::breakpoints`] to discover the generated labels. The added sites
+/// use the same continuation and live controls as authored `breakpoint` calls.
+pub fn analyze_debug(package: Package, lines: &[DebugLine]) -> Analysis {
+    analyze_mode(package, false, lines)
+}
+
+struct DebugSite {
+    end: usize,
+    label: String,
+    server: bool,
+    matched: Option<Span>,
+}
+
+fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analysis {
     let mut cx = Cx {
         diagnostics: package.diagnostics.clone(),
         package,
@@ -687,6 +713,7 @@ fn analyze_mode(package: Package, test_mode: bool) -> Analysis {
         tests: BTreeMap::new(),
         test_functions: Default::default(),
         breakpoints: BTreeMap::new(),
+        debug_sites: BTreeMap::new(),
         roster_roles: BTreeMap::new(),
         event_handlers: BTreeMap::new(),
         handler_attrs: HashSet::new(),
@@ -695,6 +722,7 @@ fn analyze_mode(package: Package, test_mode: bool) -> Analysis {
         property_uses: Vec::new(),
         handle_scopes: Vec::new(),
     };
+    cx.collect_debug_sites(lines);
     cx.collect();
     cx.resolve_imports();
     cx.pack_info();
@@ -702,6 +730,16 @@ fn analyze_mode(package: Package, test_mode: bool) -> Analysis {
     cx.evaluate_structs();
     cx.evaluate_declarations();
     let program = cx.lower();
+    for (&(file, offset), site) in &cx.debug_sites {
+        if site.matched.is_none() {
+            cx.diagnostics.push(Diagnostic::error(
+                "breakpoint",
+                file,
+                Span::new(offset, site.end),
+                "the requested source line does not start an executable statement",
+            ));
+        }
+    }
     cx.references
         .retain(|reference| reference.span.start < reference.span.end);
     cx.naming_lints();
@@ -810,6 +848,7 @@ struct Cx {
     tests: BTreeMap<DefId, TestCase>,
     test_functions: std::collections::BTreeSet<DefId>,
     breakpoints: BTreeMap<String, (FileId, Span)>,
+    debug_sites: BTreeMap<(FileId, usize), DebugSite>,
     roster_roles: BTreeMap<DefId, (pc::FieldReference, DefId)>,
     /// Handlers of each custom event, in declaration order.
     event_handlers: BTreeMap<DefId, Vec<EventHandler>>,
@@ -4581,6 +4620,79 @@ impl Cx {
         Some((state, field, ty))
     }
 
+    fn collect_debug_sites(&mut self, lines: &[DebugLine]) {
+        use crate::source::LineCol;
+
+        for line in lines {
+            let Some(source) = self.package.files.get(line.file.0) else {
+                self.error(
+                    "breakpoint",
+                    FileId(0),
+                    Span::new(0, 0),
+                    "debug line refers to an unknown source file",
+                );
+                continue;
+            };
+            let offset = source.lines.offset_utf16(LineCol {
+                line: line.line.get() - 1,
+                col: 0,
+            });
+            let end = source.lines.offset_utf16(LineCol {
+                line: line.line.get(),
+                col: 0,
+            });
+            let label = format!("dbg{:x}_{:x}", line.file.0, line.line);
+            if offset == end || label.len() > 16 {
+                self.error(
+                    "breakpoint",
+                    line.file,
+                    Span::new(offset, end),
+                    format!("source line {} has no executable statement", line.line),
+                );
+                continue;
+            }
+            let key = (line.file, offset);
+            if let Some(site) = self.debug_sites.get(&key) {
+                if site.server != line.server {
+                    self.error(
+                        "breakpoint",
+                        line.file,
+                        Span::new(offset, end),
+                        "the same source line cannot use both server and entity breakpoints",
+                    );
+                }
+                continue;
+            }
+            self.debug_sites.insert(
+                key,
+                DebugSite {
+                    end,
+                    label,
+                    server: line.server,
+                    matched: None,
+                },
+            );
+        }
+    }
+
+    fn lower_debug_site(&mut self, body: &mut BodyCx, span: Span) -> Vec<pc::Operation> {
+        let Some((_, site)) = self
+            .debug_sites
+            .range_mut((body.file, 0)..=(body.file, span.start))
+            .next_back()
+        else {
+            return Vec::new();
+        };
+        if span.start >= site.end || site.matched.is_some_and(|first| first != span) {
+            return Vec::new();
+        }
+        site.matched = Some(span);
+        let (label, server) = (site.label.clone(), site.server);
+        let mut ops = Vec::new();
+        self.lower_named_breakpoint(body, label, server, span, &mut ops);
+        ops
+    }
+
     fn lower_block(&mut self, body: &mut BodyCx, block: &Block) -> Vec<pc::Operation> {
         self.lower_block_with_tail(body, block, None)
     }
@@ -4611,6 +4723,12 @@ impl Cx {
                     .with_help("the previous statement always returns or continues"),
                 );
                 break;
+            }
+            if !self.debug_sites.is_empty() && !matches!(stmt, Stmt::Error(_)) {
+                let pause = self.lower_debug_site(body, stmt_span(stmt));
+                if !pause.is_empty() {
+                    segments.push(Segment::Actions(pause, None));
+                }
             }
             if let Stmt::Call { path, args, span } = stmt
                 && self.is_wait(body, path)

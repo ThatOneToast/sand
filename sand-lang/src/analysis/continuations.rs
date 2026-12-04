@@ -286,15 +286,6 @@ impl Cx {
         ops: &mut Vec<pc::Operation>,
     ) {
         let file = body.file;
-        if body.owner.is_none() || body.wait_block_depth != body.block_ends.len() {
-            self.error(
-                "breakpoint",
-                file,
-                span,
-                "use a breakpoint at a statement where the invocation can wait",
-            );
-            return;
-        }
         let Some((label, _, _)) = self.arg_string(file, args["label"], "a breakpoint label") else {
             return;
         };
@@ -319,6 +310,27 @@ impl Cx {
         let Some(server) = self.wait_is_server(file, args.get("server").copied()) else {
             return;
         };
+        self.lower_named_breakpoint(body, label, server, span, ops);
+    }
+
+    pub(super) fn lower_named_breakpoint(
+        &mut self,
+        body: &mut BodyCx,
+        label: String,
+        server: bool,
+        span: Span,
+        ops: &mut Vec<pc::Operation>,
+    ) {
+        let file = body.file;
+        if body.owner.is_none() || body.wait_block_depth != body.block_ends.len() {
+            self.error(
+                "breakpoint",
+                file,
+                span,
+                "use a breakpoint at a statement where the invocation can wait",
+            );
+            return;
+        }
         if let Some(&(first_file, first_span)) = self.breakpoints.get(&label)
             && (first_file, first_span) != (file, span)
         {

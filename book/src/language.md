@@ -462,6 +462,25 @@ identifies one source location. Breakpoints start disarmed in a fresh world.
 - `sand lang breakpoint before_award --resume --rcon-port 25575` disarms the
   label and releases all paused invocations as their next wait becomes due.
 
+To set breakpoints without editing the package, add `--break-at FILE:LINE`
+to `sand lang build`. Use `--break-at-server` for server-owned functions.
+Repeat either flag to instrument multiple locations. Paths are relative to the
+package root. A bare line number selects the root file. Sand pauses before the
+first executable statement starting on the selected line.
+
+Pass the same instrumentation flags to the debugger and source-map commands
+when working with that build. You can use a source location in place of a
+label. With `combat.sand:17` and `combat.sand:20` instrumented, arm line 17,
+run the function, and then run:
+
+```sh
+sand lang step combat.sand:17 combat.sand:20 --break-at combat.sand:17 --break-at combat.sand:20 --rcon-port 25575
+```
+
+This arms the destination before releasing the current site. An invocation
+pauses again if its execution reaches the destination. Breakpoint controls
+apply to all invocations at that site.
+
 Use the same local RCON settings as State inspection. Loading the pack
 disarms its breakpoints.
 

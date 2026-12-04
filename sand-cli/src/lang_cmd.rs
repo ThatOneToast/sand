@@ -56,7 +56,7 @@ enum Command {
     /// Compile a Sand language package into a datapack directory
     Build {
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
         /// Output directory. Defaults to `dist/<namespace>` next to the root file.
         #[arg(long)]
         output: Option<PathBuf>,
@@ -81,7 +81,7 @@ enum Command {
     /// Print the portable program JSON the package lowers to
     Emit(Input),
     /// Print source locations for emitted commands and portable operations as JSON
-    SourceMap(Input),
+    SourceMap(DebugInput),
     /// Find the authored source of a generated Minecraft function line
     SourceAt {
         /// Generated function identity, including its namespace
@@ -89,14 +89,14 @@ enum Command {
         /// One-based line number reported by Minecraft
         line: std::num::NonZeroUsize,
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
     },
     /// Annotate a native Minecraft debug function trace with Sand source locations
     Trace {
         /// Trace file written by Minecraft's debug function command
         trace: PathBuf,
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
     },
     /// Read a State's current values from a loopback Minecraft server
     Inspect {
@@ -120,7 +120,7 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         rcon_port: u16,
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
     },
     /// List source-declared breakpoints and optionally read their live status
     Breakpoints {
@@ -128,7 +128,7 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         rcon_port: Option<u16>,
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
     },
     /// Arm or release one named breakpoint on a loopback Minecraft server
     Breakpoint {
@@ -141,7 +141,19 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         rcon_port: u16,
         #[command(flatten)]
-        input: Input,
+        input: DebugInput,
+    },
+    /// Arm a destination breakpoint and resume the current breakpoint
+    Step {
+        /// Currently paused breakpoint label or source line
+        from: String,
+        /// Destination breakpoint label or source line
+        to: String,
+        /// The server's local RCON port. Reads the password from SAND_RCON_PASSWORD
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        rcon_port: u16,
+        #[command(flatten)]
+        input: DebugInput,
     },
     /// Create a new Sand language project in a new directory
     New {
@@ -164,6 +176,84 @@ struct Input {
     /// Package root file, any file in the package, or a directory containing pack.sand
     #[arg(default_value = ".")]
     path: PathBuf,
+}
+
+#[derive(Args)]
+struct DebugInput {
+    #[command(flatten)]
+    input: Input,
+    /// Add an entity-owned breakpoint at LINE or a package-relative FILE:LINE
+    #[arg(long = "break-at", value_name = "[FILE:]LINE")]
+    entity: Vec<SourceLine>,
+    /// Add a server-owned breakpoint at LINE or a package-relative FILE:LINE
+    #[arg(long = "break-at-server", value_name = "[FILE:]LINE")]
+    server: Vec<SourceLine>,
+}
+
+#[derive(Clone)]
+struct SourceLine {
+    path: Option<PathBuf>,
+    line: std::num::NonZeroU32,
+}
+
+impl std::str::FromStr for SourceLine {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let (path, line) = match value.rsplit_once(':') {
+            Some((path, line)) if !path.is_empty() => (Some(PathBuf::from(path)), line),
+            _ => (None, value),
+        };
+        Ok(Self {
+            path,
+            line: line
+                .parse()
+                .context("expected LINE or FILE:LINE with a positive line number")?,
+        })
+    }
+}
+
+impl SourceLine {
+    fn resolve(&self, package: &sand_lang::Package) -> Result<sand_lang::FileId> {
+        let Some(path) = &self.path else {
+            return Ok(sand_lang::FileId(0));
+        };
+        let absolute = package
+            .root
+            .parent()
+            .context("package root needs a parent directory")?
+            .join(path);
+        let absolute = absolute
+            .canonicalize()
+            .with_context(|| format!("cannot open {}", absolute.display()))?;
+        package
+            .file_id(&absolute)
+            .with_context(|| format!("{} is outside this Sand package", absolute.display()))
+    }
+}
+
+impl DebugInput {
+    fn analyze(&self) -> Result<Analysis> {
+        if self.entity.is_empty() && self.server.is_empty() {
+            return analyze(&self.input.path);
+        }
+        let root = package_root(&self.input.path)?;
+        let package = sand_lang::load(&root, &DiskFiles);
+        let sites = self
+            .entity
+            .iter()
+            .map(|source| (source, false))
+            .chain(self.server.iter().map(|source| (source, true)))
+            .map(|(source, server)| {
+                Ok(sand_lang::DebugLine {
+                    file: source.resolve(&package)?,
+                    line: source.line,
+                    server,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(sand_lang::analyze_debug(package, &sites))
+    }
 }
 
 /// Run a `sand lang` subcommand.
@@ -217,7 +307,7 @@ pub fn run(args: LangArgs) -> Result<()> {
             Ok(())
         }
         Command::Build { input, output } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             build(&analysis, output)?;
             Ok(())
@@ -253,12 +343,12 @@ pub fn run(args: LangArgs) -> Result<()> {
             rcon_port,
             input,
         } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             inspect_waits(&analysis, group.as_deref(), rcon_port)
         }
         Command::Breakpoints { rcon_port, input } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             let status = match rcon_port {
                 Some(port) if !analysis.breakpoints.is_empty() => {
@@ -290,21 +380,36 @@ pub fn run(args: LangArgs) -> Result<()> {
             rcon_port,
             input,
         } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
-            let program = analysis.program.as_ref().context("no analyzed program")?;
-            let command =
-                sand::advanced::compiler::Compiler::breakpoint_control(program, &label, !resume)
-                    .map_err(compiler_inspection_error)?;
-            let response = local_console(rcon_port)?.query(&command)?;
-            if !response.starts_with("Set ") {
-                bail!("could not control breakpoint `{label}`: {response}");
-            }
+            let label = breakpoint_label(&analysis, &label)?;
+            let command = breakpoint_control(&analysis, label, !resume)?;
+            apply_breakpoint_control(&mut local_console(rcon_port)?, label, &command)?;
             if resume {
                 println!("Released breakpoint {label}");
             } else {
                 println!("Armed breakpoint {label}");
             }
+            Ok(())
+        }
+        Command::Step {
+            from,
+            to,
+            rcon_port,
+            input,
+        } => {
+            let analysis = input.analyze()?;
+            report(&analysis)?;
+            let from = breakpoint_label(&analysis, &from)?;
+            let to = breakpoint_label(&analysis, &to)?;
+            anyhow::ensure!(from != to, "choose a different destination breakpoint");
+            let arm = breakpoint_control(&analysis, to, true)?;
+            let release = breakpoint_control(&analysis, from, false)?;
+            let mut console = local_console(rcon_port)?;
+            apply_breakpoint_control(&mut console, to, &arm)?;
+            apply_breakpoint_control(&mut console, from, &release)
+                .with_context(|| format!("destination breakpoint `{to}` is armed"))?;
+            println!("Armed {to} and released {from}");
             Ok(())
         }
         Command::New { path, namespace } => {
@@ -376,7 +481,7 @@ pub fn run(args: LangArgs) -> Result<()> {
             Ok(())
         }
         Command::SourceMap(input) => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             let map = analysis
                 .source_map()
@@ -389,13 +494,13 @@ pub fn run(args: LangArgs) -> Result<()> {
             line,
             input,
         } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             println!("{}", source_at(&analysis, &function, line.get())?);
             Ok(())
         }
         Command::Trace { trace, input } => {
-            let analysis = analyze(&input.path)?;
+            let analysis = input.analyze()?;
             report(&analysis)?;
             let contents = std::fs::read_to_string(&trace)
                 .with_context(|| format!("read {}", trace.display()))?;
@@ -451,6 +556,50 @@ fn local_console(port: u16) -> Result<crate::dev::rcon::ConsoleSession> {
         bail!("SAND_RCON_PASSWORD is empty");
     }
     crate::dev::rcon::Rcon::console_connection(port, secret)
+}
+
+fn breakpoint_label<'a>(analysis: &'a Analysis, target: &str) -> Result<&'a str> {
+    if let Some((label, _)) = analysis.breakpoints.get_key_value(target) {
+        return Ok(label);
+    }
+    let source = target
+        .parse::<SourceLine>()
+        .with_context(|| format!("unknown breakpoint `{target}`"))?;
+    let file = source.resolve(&analysis.package)?;
+    let lines = &analysis.package.files[file.0].lines;
+    let mut matches = analysis
+        .breakpoints
+        .iter()
+        .filter(|(_, (candidate, span))| {
+            *candidate == file && lines.chars(span.start).line + 1 == source.line.get()
+        });
+    let (label, _) = matches
+        .next()
+        .with_context(|| format!("no breakpoint at `{target}`"))?;
+    anyhow::ensure!(
+        matches.next().is_none(),
+        "multiple breakpoints at `{target}`. Use a label"
+    );
+    Ok(label)
+}
+
+fn breakpoint_control(analysis: &Analysis, label: &str, arm: bool) -> Result<String> {
+    let program = analysis.program.as_ref().context("no analyzed program")?;
+    sand::advanced::compiler::Compiler::breakpoint_control(program, label, arm)
+        .map_err(compiler_inspection_error)
+}
+
+fn apply_breakpoint_control(
+    console: &mut crate::dev::rcon::ConsoleSession,
+    label: &str,
+    command: &str,
+) -> Result<()> {
+    let response = console.query(command)?;
+    anyhow::ensure!(
+        response.starts_with("Set "),
+        "could not control breakpoint `{label}`: {response}"
+    );
+    Ok(())
 }
 
 fn live_breakpoints(

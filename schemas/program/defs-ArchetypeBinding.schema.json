@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Native tags, flags, attributes, effects and equipment owned by an archetype.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "description": "Own a native entity tag, optionally gated by State.",
+      "properties": {
+        "kind": {
+          "const": "tag",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the tag.",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean field of a composed entity State."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Set a stable native entity flag.",
+      "properties": {
+        "kind": {
+          "const": "native_flag",
+          "type": "string"
+        },
+        "property": {
+          "$ref": "defs-EntityNbtProperty.schema.json",
+          "description": "Typed native flag."
+        },
+        "value": {
+          "description": "Value assigned at initialization.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "property",
+        "value"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Reconcile a zombie base attribute from numeric entity State.",
+      "properties": {
+        "attribute": {
+          "description": "Native attribute registry identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "attribute",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "defs-ScaledField.schema.json",
+          "description": "Numeric field from a composed State component."
+        }
+      },
+      "required": [
+        "kind",
+        "attribute",
+        "value"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Apply and refresh an owned native status effect.",
+      "properties": {
+        "amplifier": {
+          "default": 0,
+          "description": "Zero-based amplifier.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "effect": {
+          "description": "Native effect identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "effect",
+          "type": "string"
+        },
+        "seconds": {
+          "description": "Duration per refresh, in seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean component field."
+        }
+      },
+      "required": [
+        "kind",
+        "effect",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Own an equipment slot, optionally equipped while a flag is true.",
+      "properties": {
+        "item": {
+          "description": "Vanilla or authored item identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "equipment",
+          "type": "string"
+        },
+        "slot": {
+          "$ref": "defs-EquipmentSlot.schema.json",
+          "description": "Native equipment slot."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean component field."
+        }
+      },
+      "required": [
+        "kind",
+        "slot",
+        "item"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Set current health on initialization and when the source State changes.",
+      "properties": {
+        "kind": {
+          "const": "current_health",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "defs-ScaledField.schema.json",
+          "description": "Numeric field from a composed State component."
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    }
+  ]
+}

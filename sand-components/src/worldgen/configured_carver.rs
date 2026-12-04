@@ -255,6 +255,10 @@ impl CaveCarverConfig {
 enum Carver {
     Cave(CaveCarverConfig),
     NetherCave(CaveCarverConfig),
+    AuthoredCave {
+        probability: f32,
+        height: HeightProvider,
+    },
     Raw {
         carver_type: ResourceLocation,
         config: RawJson,
@@ -264,7 +268,7 @@ enum Carver {
 impl Carver {
     fn carver_type(&self) -> String {
         match self {
-            Self::Cave(_) => "minecraft:cave".to_string(),
+            Self::Cave(_) | Self::AuthoredCave { .. } => "minecraft:cave".to_string(),
             Self::NetherCave(_) => "minecraft:nether_cave".to_string(),
             Self::Raw { carver_type, .. } => carver_type.to_string(),
         }
@@ -273,8 +277,42 @@ impl Carver {
     fn config_json(&self) -> Value {
         match self {
             Self::Cave(config) | Self::NetherCave(config) => config.to_json(),
+            Self::AuthoredCave {
+                probability,
+                height,
+            } => Self::authored_config(*probability, height, false),
             Self::Raw { config, .. } => config.as_value().clone(),
         }
+    }
+    fn authored_config(probability: f32, height: &HeightProvider, modern: bool) -> Value {
+        let uniform = |min, max| {
+            serde_json::json!({
+                "type": "minecraft:uniform", "min_inclusive": min, "max_exclusive": max,
+            })
+        };
+        let mut value = serde_json::json!({
+            "probability": f32_to_json(probability),
+            "y": height.to_json(),
+            "horizontal_radius_multiplier": uniform(0.7, 1.4),
+            "vertical_radius_multiplier": uniform(0.8, 1.3),
+            "floor_level": uniform(-1.0, -0.4),
+        });
+        if modern {
+            value["type"] = serde_json::json!("minecraft:cave");
+            value["room_vertical_radius_multiplier"] = uniform(0.1, 0.9);
+            value["count"] = serde_json::json!({
+                "type": "minecraft:very_biased_to_bottom", "min_inclusive": 0, "max_inclusive": 14,
+            });
+            value["thickness"] = serde_json::json!({
+                "type": "minecraft:trapezoid", "min": 0.0, "max": 3.0, "plateau": 1.0,
+            });
+            value["weird_thickness_bias"] = serde_json::json!(true);
+        } else {
+            value["yScale"] = uniform(0.1, 0.9);
+            value["lava_level"] = serde_json::json!({"above_bottom": 0});
+            value["replaceable"] = serde_json::json!("#minecraft:overworld_carver_replaceables");
+        }
+        value
     }
 }
 
@@ -318,6 +356,35 @@ pub struct ConfiguredCarver {
 }
 
 impl ConfiguredCarver {
+    /// Build a vanilla cave carver whose shape follows the target version.
+    #[sand_macros::api(
+        registry = sand_api_contract,
+        path = "sand::component::ConfiguredCarver::authored_cave",
+        aliases = ["sand::prelude::ConfiguredCarver::authored_cave"],
+        module = "sand::component",
+        summary = "Build a vanilla cave carver whose shape follows the target version.",
+        context = "Reference its ID from a Biome and set the probability and sampled absolute or relative height.",
+        minecraft = "Writes worldgen/configured_carver through 26.2 and worldgen/carver on 26.3.",
+        use_when = ["Authoring native caves in a custom biome"],
+        avoid_when = ["Reusing a built-in carver by its registry ID"],
+        params(location = "Registry identity.", probability = "Per-chunk chance in 0..=1.", height = "Sampling range for cave starts."),
+        returns = "A version-aware default cave carver.",
+        example = "use sand::component::{ConfiguredCarver, HeightProvider};",
+    )]
+    pub fn authored_cave(
+        location: ResourceLocation,
+        probability: f32,
+        height: HeightProvider,
+    ) -> Self {
+        Self {
+            location,
+            carver: Carver::AuthoredCave {
+                probability,
+                height,
+            },
+        }
+    }
+
     /// A `minecraft:cave` carver.
     #[sand_macros::api(
         registry = sand_api_contract,
@@ -450,6 +517,20 @@ impl DatapackComponent for ConfiguredCarver {
     fn validate(&self) -> SandResult<()> {
         match &self.carver {
             Carver::Cave(config) | Carver::NetherCave(config) => config.validate(&self.location),
+            Carver::AuthoredCave {
+                probability,
+                height,
+            } => {
+                if !(0.0..=1.0).contains(probability) {
+                    return Err(validation::error(
+                        &self.location,
+                        KIND,
+                        "probability",
+                        "cave probability must be in 0..=1",
+                    ));
+                }
+                height.validate(&self.location, KIND, "y")
+            }
             Carver::Raw {
                 carver_type,
                 config,
@@ -470,6 +551,16 @@ impl DatapackComponent for ConfiguredCarver {
         caps: Option<&sand_version::VersionCaps>,
     ) -> SandResult<crate::component::ComponentContent> {
         if caps.is_some_and(|caps| caps.is_at_least(26, 3, 0)) {
+            if let Carver::AuthoredCave {
+                probability,
+                height,
+            } = &self.carver
+            {
+                self.validate()?;
+                return Ok(crate::component::ComponentContent::Json(
+                    Carver::authored_config(*probability, height, true),
+                ));
+            }
             return Err(validation::error(
                 &self.location,
                 KIND,
@@ -478,6 +569,16 @@ impl DatapackComponent for ConfiguredCarver {
             ));
         }
         self.try_content()
+    }
+
+    fn component_dir_for(&self, caps: Option<&sand_version::VersionCaps>) -> &'static str {
+        if caps.is_some_and(|caps| caps.is_at_least(26, 3, 0))
+            && matches!(self.carver, Carver::AuthoredCave { .. })
+        {
+            "worldgen/carver"
+        } else {
+            self.component_dir()
+        }
     }
 
     fn component_dir(&self) -> &'static str {

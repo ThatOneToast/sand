@@ -3038,7 +3038,20 @@ fn validate_token(value: &str, max: usize, kind: &'static str) -> Result<(), Pro
 /// These variants describe property identity and wire type. Capability and
 /// profile validation still occurs before export. In particular, mutable
 /// entity-NBT writes are not safe for players.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum EntityNbtProperty {
     /// `Silent` byte.

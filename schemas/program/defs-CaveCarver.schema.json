@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A vanilla cave generator with an authored chance and height range.",
+  "properties": {
+    "id": {
+      "description": "Carver registry identity.",
+      "type": "string"
+    },
+    "max_y": {
+      "description": "Inclusive maximum absolute Y.",
+      "format": "int32",
+      "type": "integer"
+    },
+    "min_y": {
+      "description": "Inclusive minimum absolute Y.",
+      "format": "int32",
+      "type": "integer"
+    },
+    "probability": {
+      "description": "Per-chunk chance in `0..=1`.",
+      "format": "float",
+      "type": "number"
+    }
+  },
+  "required": [
+    "id",
+    "probability",
+    "min_y",
+    "max_y"
+  ],
+  "type": "object"
+}

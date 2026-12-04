@@ -58,7 +58,7 @@ fn configured_carver_exports_under_worldgen_configured_carver_directory() {
         .expect("biome record should be exported");
     let biome_json: serde_json::Value = serde_json::from_str(&biome_record.content).unwrap();
     assert_eq!(
-        biome_json["carvers"]["air"][0],
-        "configured_carver_export:shallow_cave"
+        biome_json["carvers"],
+        serde_json::json!(["configured_carver_export:shallow_cave"])
     );
 }

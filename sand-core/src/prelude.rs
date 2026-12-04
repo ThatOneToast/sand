@@ -259,8 +259,8 @@ mod tests {
         )
         .carver_step(CarvingStep::Air, carver.id());
         assert_eq!(
-            biome.to_json()["carvers"]["air"][0],
-            "test:worldgen/configured_carver/shallow_cave"
+            biome.to_json()["carvers"],
+            serde_json::json!(["test:worldgen/configured_carver/shallow_cave"])
         );
     }
 

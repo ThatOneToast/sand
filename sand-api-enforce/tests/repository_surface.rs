@@ -21,7 +21,7 @@ fn checked_repository_surface_baseline_is_complete_and_partitioned() {
     assert_eq!(kinds.values().sum::<usize>(), 12_588);
     assert_eq!(kinds["field"], 1_325);
     assert_eq!(kinds["variant"], 6_297);
-    assert_eq!(kinds["enum"], 209);
+    assert_eq!(kinds["enum"], 210);
     assert_eq!(kinds["trait"], 41);
     assert_eq!(kinds["trait_method"], 89);
     assert_eq!(kinds["attribute_macro"], 9);

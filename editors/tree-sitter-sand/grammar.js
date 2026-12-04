@@ -232,7 +232,7 @@ module.exports = grammar({
         field('body', $.block),
       ),
     parameters: ($) => seq('(', commaSep(choice($.receiver, $.parameter)), ')'),
-    parameter: ($) => seq(optional($.mutable_specifier), field('name', $.identifier), ':', field('type', $.type)),
+    parameter: ($) => seq(optional($.mutable_specifier), field('name', $.identifier), ':', optional(seq('&', 'mut')), field('type', $.type)),
 
     // ── Statements ─────────────────────────────────────────────────────────
     block: ($) => seq('{', repeat($._statement), '}'),

@@ -148,7 +148,8 @@ fn_item    = { kw_fn ~ ident ~ fn_generic_params? ~ "(" ~ fn_params? ~ ")" ~ ret
 fn_params = { (receiver ~ ("," ~ params)? ~ ","?) | params }
 receiver = { (("&" ~ kw_mut?) | kw_mut)? ~ self_kw }
 params     = { param ~ ("," ~ param)* ~ ","? }
-param      = { mut_kw? ~ ident ~ ":" ~ ty }
+param      = { mut_kw? ~ ident ~ ":" ~ borrow_param? ~ ty }
+borrow_param = { "&" ~ kw_mut }
 ret_ty     = { "->" ~ ty }
 
 flow_item  = { kw_flow ~ ident ~ kw_on ~ place ~ "{" ~ (transition | hook | bad_stmt)* ~ "}" }

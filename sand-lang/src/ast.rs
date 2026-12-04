@@ -661,8 +661,10 @@ impl DataValue {
 /// A function parameter: `name: Type`.
 #[derive(Debug, Clone)]
 pub struct Param {
-    /// Whether this parameter can be reassigned with `mut`.
+    /// Whether this parameter can be reassigned in the callee.
     pub mutable: bool,
+    /// Whether the callee writes the final value back into the caller's place.
+    pub borrowed: bool,
     /// Parameter name.
     pub name: Ident,
     /// Parameter type.

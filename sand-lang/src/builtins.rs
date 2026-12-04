@@ -4593,6 +4593,38 @@ pub const ARRAY_METHODS: &[Builtin] = &[
     },
 ];
 
+/// Borrow a half-open range of an existing local collection.
+pub const BORROW_METHODS: &[Builtin] = &[
+    Builtin {
+        name: "view.borrow_slice",
+        kind: BuiltinKind::Expression,
+        signature: "collection.borrow_slice(start: number, end: number)",
+        summary: "Read a bounded view of an immutable local collection.",
+        details: "The view refers to the original local and keeps the bounds evaluated at its creation.",
+        minecraft: "Indexes the original array slots or NBT list.",
+        needs_player: false,
+        params: &[
+            p("start", ParamKind::Number, true, "Inclusive start index."),
+            p("end", ParamKind::Number, true, "Exclusive end index."),
+        ],
+        snippet: "borrow_slice(${1:start}, ${2:end})",
+    },
+    Builtin {
+        name: "view.borrow_slice_mut",
+        kind: BuiltinKind::Expression,
+        signature: "collection.borrow_slice_mut(start: number, end: number)",
+        summary: "Mutate a bounded view of a local array or vector.",
+        details: "Access the original through the view until the end of the enclosing block.",
+        minecraft: "Reads and writes the original array slots or NBT list.",
+        needs_player: false,
+        params: &[
+            p("start", ParamKind::Number, true, "Inclusive start index."),
+            p("end", ParamKind::Number, true, "Exclusive end index."),
+        ],
+        snippet: "borrow_slice_mut(${1:start}, ${2:end})",
+    },
+];
+
 /// Intrinsic methods on owned growable vectors.
 pub const LIST_METHODS: &[Builtin] = &[
     Builtin {

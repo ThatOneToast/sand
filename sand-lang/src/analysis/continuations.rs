@@ -17,7 +17,7 @@ pub(super) struct WaitCall {
     slots: Vec<pc::FieldReference>,
     temp_prefix: String,
     temp_depth: usize,
-    shared_receiver: bool,
+    shared_borrow: bool,
     file: FileId,
     span: Span,
 }
@@ -415,7 +415,7 @@ impl Cx {
         body: &BodyCx,
         target: DefId,
         temp_depth: usize,
-        shared_receiver: bool,
+        shared_borrow: bool,
         span: Span,
         original: pc::FunctionReference,
     ) -> pc::FunctionReference {
@@ -428,7 +428,7 @@ impl Cx {
             slots: body.wait_slots.clone(),
             temp_prefix: format!("{}_t", body.slot),
             temp_depth,
-            shared_receiver,
+            shared_borrow,
             file: body.file,
             span,
         });
@@ -475,8 +475,8 @@ impl Cx {
                 );
                 continue;
             }
-            if call.shared_receiver {
-                self.error("wait", call.file, call.span, "a mutable receiver held across a wait must be local; copy the State value into a local and assign it back explicitly");
+            if call.shared_borrow {
+                self.error("wait", call.file, call.span, "a mutable borrow held across a wait must be local; copy the State value into a local and assign it back explicitly");
                 continue;
             }
             let mut fields = call.slots.clone();

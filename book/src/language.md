@@ -365,6 +365,34 @@ for value in middle.borrow_slice(0, 1) {
 See the [exploration-log example](../../examples/lang_vectors/pack.sand), which
 stores a separate growable vector of coordinate records for each player.
 
+Use `borrow_slice_mut(start, end)` on a mutable local array or vector to
+change elements inside a bounded view. The view holds exclusive access to its
+source until the end of the block. A nested view holds access to its parent
+for the nested block. Indices are relative to the view, and an out-of-range
+index leaves the source unchanged.
+
+```rust,ignore
+fn increment(value: &mut number, amount: number) {
+    value += amount;
+}
+
+fn update() {
+    let mut readings = [10, 20, 30];
+    if readings[0] == 10 {
+        let middle = readings.borrow_slice_mut(1, 3);
+        middle[0] += 5;
+        increment(middle[1], 2);
+    }
+    // readings is [10, 25, 32].
+}
+```
+
+An `&mut` parameter accepts a writable local, State field, or collection
+element. Sand evaluates the address once and writes back the result on return,
+including early returns. Each mutable argument in one call needs a distinct
+storage root. A local borrow can cross a wait. A borrow of shared State must
+complete synchronously. Call functions with borrowed parameters directly.
+
 ### Maps and sets
 
 Run `sand lang add collections` from your project directory to install an

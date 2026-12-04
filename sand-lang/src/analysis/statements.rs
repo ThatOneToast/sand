@@ -370,12 +370,12 @@ impl Cx {
                         "len" => Ty::Number,
                         "is_empty" => Ty::Bool,
                         "get_or" => element,
-                        "borrow_slice" => Ty::BorrowedSlice,
+                        "borrow_slice" | "borrow_slice_mut" => Ty::BorrowedSlice,
                         _ => Ty::Unknown,
                     };
                 }
                 let receiver_ty = self.type_of(body, receiver);
-                if name.name == "borrow_slice"
+                if matches!(name.name.as_str(), "borrow_slice" | "borrow_slice_mut")
                     && (matches!(receiver_ty, Ty::List(_) | Ty::String | Ty::BorrowedSlice)
                         || self.array_shape(receiver_ty).is_some())
                 {
@@ -1253,16 +1253,12 @@ impl Cx {
             exprs.push(expr);
         }
         let depth = body.temp_depth;
-        let receiver_dest = if slots.receiver_out.is_some() {
-            Some(self.value_address(body, exprs.first().copied()?, ops)?)
-        } else {
-            None
-        };
-        let retained_depth = body.temp_depth;
-        // A self-call reads the parameters it is about to overwrite, and a
-        // nested call may overwrite parameters already passed, so those
-        // arguments are computed into temporaries before any is passed.
-        let staged = body.owner == Some(def)
+        let mut borrowed = Vec::new();
+        let mut retained_depth = depth;
+        // A self-call or an argument expression can overwrite the callee's
+        // parameter slots. Borrowed calls also retain the evaluated address.
+        let staged = !slots.writebacks.is_empty()
+            || body.owner == Some(def)
             || slots
                 .params
                 .iter()
@@ -1271,11 +1267,32 @@ impl Cx {
         let mut values = Vec::with_capacity(exprs.len());
         if staged {
             for (index, ((_, _, param_ty), expr)) in slots.params.iter().zip(&exprs).enumerate() {
-                if index == 0
-                    && let Some(address) = &receiver_dest
+                if let Some(writeback) = slots
+                    .writebacks
+                    .iter()
+                    .find(|writeback| writeback.index == index)
                 {
+                    let actual = self.type_of(body, expr);
+                    if !self.types_agree(file, expr.span(), *param_ty, actual) {
+                        return None;
+                    }
+                    let address = self.value_address(body, expr, ops)?;
+                    if borrowed
+                        .iter()
+                        .any(|(_, other)| Self::same_borrow_root(&address, other))
+                    {
+                        self.error(
+                            "borrow",
+                            file,
+                            expr.span(),
+                            "mutable arguments in one call need distinct storage roots",
+                        );
+                        return None;
+                    }
+                    retained_depth = body.temp_depth;
                     let temp = self.temp(body);
-                    self.read_address(body, &temp, address, span, ops)?;
+                    self.read_address(body, &temp, &address, span, ops)?;
+                    borrowed.push((writeback, address));
                     values.push(Value::Read(temp));
                     continue;
                 }
@@ -1324,14 +1341,14 @@ impl Cx {
             body.entity_loop_calls.push((def, path.span));
         }
         let function = self.function_reference(def)?;
-        let function = if slots.ret.is_some() || slots.receiver_out.is_some() {
+        let function = if slots.ret.is_some() || !slots.writebacks.is_empty() {
             self.mark_wait_call(
                 body,
                 def,
                 retained_depth,
-                receiver_dest
-                    .as_ref()
-                    .is_some_and(|address| self.address_uses_state(address)),
+                borrowed
+                    .iter()
+                    .any(|(_, address)| self.address_uses_state(address)),
                 span,
                 function,
             )
@@ -1347,14 +1364,15 @@ impl Cx {
             file,
             span,
         ));
-        if let (Some(dest), Some((field, _))) = (&receiver_dest, &slots.receiver_out) {
-            let output = self.slot(field.clone());
+        for (writeback, dest) in &borrowed {
+            let output = self.slot(writeback.field.clone());
             self.write_address(body, dest, &output, span, ops);
         }
-        if let Some(address) = &receiver_dest
-            && self.address_is_guarded(address)
+        if borrowed
+            .iter()
+            .any(|(_, address)| self.address_is_guarded(address))
         {
-            let invocation = ops.split_off(invocation_start);
+            let mut invocation = ops.split_off(invocation_start);
             if let Some((field, ty)) = &slots.ret {
                 let reference = self.slot(field.clone());
                 let defaults = self.record_constant(body.module, file, None, *ty)?;
@@ -1364,7 +1382,10 @@ impl Cx {
                     ops.push(op_at(Self::initialize_leaf(score, value), file, span));
                 }
             }
-            ops.extend(self.guard_address(body, address, span, invocation));
+            for (_, address) in borrowed.iter().rev() {
+                invocation = self.guard_address(body, address, span, invocation);
+            }
+            ops.extend(invocation);
         }
         Some(())
     }
@@ -1662,7 +1683,7 @@ impl Cx {
                 );
                 return;
             }
-            let Some((source, bounds)) =
+            let Some((owner, bounds, mutable)) =
                 value.and_then(|value| self.borrowed_slice_parts(body, value))
             else {
                 return;
@@ -1683,16 +1704,31 @@ impl Cx {
                 return;
             }
             let bounds = [first, last];
-            let source = if let Some(parent) = body.borrowed_slices.get(&source).cloned() {
+            let mut exclusive = mutable;
+            let source = if let Some(parent) = body.borrowed_slices.get(&owner).cloned() {
                 self.narrow_borrowed_view(body, &parent, &bounds, span, ops);
+                exclusive |= parent.mutable;
                 parent.source
             } else {
-                source
+                owner
             };
-            body.borrowed_slices
-                .insert(local, super::BorrowedSlice { source, bounds });
+            body.borrowed_slices.insert(
+                local,
+                super::BorrowedSlice {
+                    source,
+                    bounds,
+                    mutable,
+                },
+            );
             let end = body.block_ends.last().copied().unwrap_or(span.end);
-            self.bring_into_scope(body, name, local, Span::new(span.end, end));
+            let scope = Span::new(span.end, end);
+            if exclusive {
+                self.borrow_locks
+                    .entry(owner)
+                    .or_default()
+                    .push((file, scope));
+            }
+            self.bring_into_scope(body, name, local, scope);
             return;
         }
         match value {
@@ -2111,7 +2147,7 @@ impl Cx {
             }
             (None, None) => {}
         }
-        self.finish_receiver(body, span, ops);
+        self.finish_borrows(body, span, ops);
         ops.push(op_at(pc::Action::Return, file, span));
     }
 

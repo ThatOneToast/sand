@@ -571,6 +571,7 @@ enum ViewAccess<'a> {
 
 /// An assignable aggregate or leaf, with frozen indexes for indirect elements.
 pub(super) struct ValueAddress {
+    root: pc::FieldReference,
     ty: Ty,
     cells: Vec<AddressCell>,
     valid: Vec<pc::ScoreComparison>,
@@ -628,6 +629,7 @@ impl Cx {
                 };
                 let ty = self.type_of(body, expr);
                 Some(ValueAddress {
+                    root: reference.clone(),
                     ty,
                     cells: vec![AddressCell {
                         target: AddressTarget::Slots(reference),
@@ -704,21 +706,149 @@ impl Cx {
         write: bool,
         ops: &mut Vec<pc::Operation>,
     ) -> Option<ValueAddress> {
-        let address = self.value_address_access(body, value, write, ops)?;
-        if let Some(element) = self.list_element(address.ty) {
-            if Self::is_const_in(body, index)
-                && self.eval_i32(body.module, body.file, index, Some(Ty::Number), None)? < 0
-            {
-                self.error(
-                    "index",
+        let Some(binding) = Self::local_of(body, value)
+            .filter(|binding| body.borrowed_slices.contains_key(binding))
+        else {
+            let address = self.value_address_access(body, value, write, ops)?;
+            let operand = if Self::is_const_in(body, index) {
+                pc::ScoreOperand::Value(self.eval_i32(
+                    body.module,
                     body.file,
-                    index.span(),
-                    "vector indices must be nonnegative",
-                );
-                return None;
-            }
-            let selected = self.temp(body);
-            self.emit(body, &selected, Ty::Number, index, ops)?;
+                    index,
+                    Some(Ty::Number),
+                    None,
+                )? as i32)
+            } else {
+                let selected = self.temp(body);
+                self.emit(body, &selected, Ty::Number, index, ops)?;
+                pc::ScoreOperand::Field(selected)
+            };
+            return self.resolved_index_address(body, address, operand, index.span(), ops);
+        };
+        let view = body.borrowed_slices[&binding].clone();
+        if write && !view.mutable {
+            self.error(
+                "slice",
+                body.file,
+                value.span(),
+                "this borrowed view is read-only",
+            );
+            return None;
+        }
+        body.used.insert(binding);
+        body.assigned.insert(view.source);
+        self.references.push(Reference {
+            file: body.file,
+            span: value.span(),
+            def: binding,
+        });
+        let source = self.local_ref(view.source);
+        let source_ty = self.local_ty(view.source);
+        let span = index.span();
+        let file = body.file;
+        let (first, count) = self.effective_borrowed_bounds(body, &view, span, ops);
+        let position = self.temp(body);
+        self.emit(body, &position, Ty::Number, index, ops)?;
+        let valid = self.temp(body);
+        ops.push(op_at(
+            pc::Action::ScoreSet {
+                score: valid.clone(),
+                value: 0,
+            },
+            file,
+            span,
+        ));
+        let nonnegative = pc::ScoreComparison {
+            score: position.clone(),
+            min: Some(0),
+            max: None,
+        };
+        let within = pc::ScoreRelation {
+            left: position.clone(),
+            relation: pc::Relation::Lt,
+            right: count,
+        };
+        ops.push(op_at(
+            pc::Action::Branch {
+                condition: pc::Condition::Range(nonnegative),
+                then: vec![op_at(
+                    pc::Action::Branch {
+                        condition: pc::Condition::Relation(within),
+                        then: vec![op_at(
+                            pc::Action::ScoreSet {
+                                score: valid.clone(),
+                                value: 1,
+                            },
+                            file,
+                            span,
+                        )],
+                        otherwise: Vec::new(),
+                    },
+                    file,
+                    span,
+                )],
+                otherwise: Vec::new(),
+            },
+            file,
+            span,
+        ));
+        ops.push(borrowed_score(
+            file,
+            span,
+            &first,
+            pc::ScoreOperator::Add,
+            pc::ScoreOperand::Field(position),
+        ));
+        let address = ValueAddress {
+            root: source.clone(),
+            ty: source_ty,
+            possible: true,
+            cells: vec![AddressCell {
+                target: AddressTarget::Slots(source),
+                guards: Vec::new(),
+            }],
+            valid: vec![pc::ScoreComparison {
+                score: valid,
+                min: Some(1),
+                max: Some(1),
+            }],
+        };
+        self.resolved_index_address(body, address, pc::ScoreOperand::Field(first), span, ops)
+    }
+
+    fn resolved_index_address(
+        &mut self,
+        body: &mut BodyCx,
+        address: ValueAddress,
+        index: pc::ScoreOperand,
+        span: Span,
+        ops: &mut Vec<pc::Operation>,
+    ) -> Option<ValueAddress> {
+        if let Some(element) = self.list_element(address.ty) {
+            let selected = match index {
+                pc::ScoreOperand::Field(selected) => selected,
+                pc::ScoreOperand::Value(offset) if offset >= 0 => {
+                    let selected = self.temp(body);
+                    ops.push(op_at(
+                        pc::Action::ScoreSet {
+                            score: selected.clone(),
+                            value: offset,
+                        },
+                        body.file,
+                        span,
+                    ));
+                    selected
+                }
+                _ => {
+                    self.error(
+                        "index",
+                        body.file,
+                        span,
+                        "vector indices must be nonnegative",
+                    );
+                    return None;
+                }
+            };
             let any_valid = self.temp(body);
             ops.push(op_at(
                 pc::Action::ScoreSet {
@@ -726,7 +856,7 @@ impl Cx {
                     value: 0,
                 },
                 body.file,
-                index.span(),
+                span,
             ));
             let mut cells = Vec::new();
             for mut parent in address.cells {
@@ -734,8 +864,7 @@ impl Cx {
                     AddressTarget::Slots(reference) => Self::data_reference(reference),
                     AddressTarget::Data(reference) => reference.clone(),
                 };
-                let valid =
-                    self.storage_index_valid(body, source.clone(), &selected, index.span(), ops);
+                let valid = self.storage_index_valid(body, source.clone(), &selected, span, ops);
                 let guard = pc::ScoreComparison {
                     score: valid,
                     min: Some(1),
@@ -748,9 +877,9 @@ impl Cx {
                         value: 1,
                     },
                     body.file,
-                    index.span(),
+                    span,
                 )];
-                ops.extend(self.guard_cell(body, &parent, index.span(), mark));
+                ops.extend(self.guard_cell(body, &parent, span, mark));
                 source.path.push(pc::DataProjection::Index {
                     index: pc::ScoreOperand::Field(selected.clone()),
                 });
@@ -766,6 +895,7 @@ impl Cx {
                 max: Some(1),
             });
             return Some(ValueAddress {
+                root: address.root,
                 ty: element,
                 cells,
                 valid,
@@ -776,32 +906,25 @@ impl Cx {
             self.error(
                 "type",
                 body.file,
-                value.span(),
+                span,
                 "mutable indexing needs an array or vector value",
             );
             return None;
         };
-        let offset = if Self::is_const_in(body, index) {
-            let offset = self.eval_i32(body.module, body.file, index, Some(Ty::Number), None)?;
-            if offset < 0 || offset as usize >= length {
+        let (offset, selected) = match index {
+            pc::ScoreOperand::Value(offset) if offset >= 0 && (offset as usize) < length => {
+                (Some(offset as usize), None)
+            }
+            pc::ScoreOperand::Value(offset) => {
                 self.error(
                     "index",
                     body.file,
-                    index.span(),
+                    span,
                     format!("index {offset} is outside an array of length {length}"),
                 );
                 return None;
             }
-            Some(offset as usize)
-        } else {
-            None
-        };
-        let selected = if offset.is_none() {
-            let selected = self.temp(body);
-            self.emit(body, &selected, Ty::Number, index, ops)?;
-            Some(selected)
-        } else {
-            None
+            pc::ScoreOperand::Field(selected) => (None, Some(selected)),
         };
         let mut valid = address.valid;
         let possible = address.possible && length > 0;
@@ -852,11 +975,16 @@ impl Cx {
             }
         }
         Some(ValueAddress {
+            root: address.root,
             ty: element,
             cells,
             valid,
             possible,
         })
+    }
+
+    pub(super) fn same_borrow_root(left: &ValueAddress, right: &ValueAddress) -> bool {
+        left.root.state == right.root.state && left.root.field == right.root.field
     }
 
     pub(super) fn address_is_guarded(&self, address: &ValueAddress) -> bool {

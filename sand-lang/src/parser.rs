@@ -189,9 +189,16 @@ fn parameter(pair: P<'_>) -> Param {
     } else {
         first
     });
-    let ty = value_type(pieces.next().expect("param type"));
+    let first_type = pieces.next().expect("param type");
+    let borrowed = first_type.as_rule() == Rule::borrow_param;
+    let ty = value_type(if borrowed {
+        pieces.next().expect("borrowed type")
+    } else {
+        first_type
+    });
     Param {
-        mutable,
+        mutable: mutable || borrowed,
+        borrowed,
         name,
         ty,
         span: s,

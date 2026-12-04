@@ -1519,13 +1519,18 @@ pub fn completions(analysis: &Analysis, file: FileId, offset: usize) -> Vec<Comp
         ) {
             return builtins::LIST_METHODS
                 .iter()
+                .chain(builtins::BORROW_METHODS)
                 .map(|method| Completion {
                     detail: Some(method.signature.into()),
                     documentation: Some(builtins::describe(method)),
                     insert: Some(method.snippet.into()),
                     snippet: method.snippet.contains("${"),
                     ..Completion::plain(
-                        method.name.strip_prefix("vec.").expect("method namespace"),
+                        method
+                            .name
+                            .strip_prefix("vec.")
+                            .or_else(|| method.name.strip_prefix("view."))
+                            .expect("method namespace"),
                         CompletionKind::Function,
                     )
                 })
@@ -1534,6 +1539,7 @@ pub fn completions(analysis: &Analysis, file: FileId, offset: usize) -> Vec<Comp
         if value_type(analysis, file, offset, &token[..dot]) == Some(Ty::String) {
             return builtins::STRING_METHODS
                 .iter()
+                .chain(&builtins::BORROW_METHODS[..1])
                 .map(|method| Completion {
                     detail: Some(method.signature.into()),
                     documentation: Some(builtins::describe(method)),
@@ -1543,16 +1549,35 @@ pub fn completions(analysis: &Analysis, file: FileId, offset: usize) -> Vec<Comp
                         method
                             .name
                             .strip_prefix("string.")
+                            .or_else(|| method.name.strip_prefix("view."))
                             .expect("method namespace"),
                         CompletionKind::Function,
                     )
                 })
                 .collect();
         }
+        if value_type(analysis, file, offset, &token[..dot]) == Some(Ty::BorrowedSlice) {
+            let mut methods = ["len", "is_empty", "get_or"]
+                .into_iter()
+                .map(|name| Completion::plain(name, CompletionKind::Function))
+                .collect::<Vec<_>>();
+            methods.extend(builtins::BORROW_METHODS.iter().map(|method| Completion {
+                detail: Some(method.signature.into()),
+                documentation: Some(builtins::describe(method)),
+                insert: Some(method.snippet.into()),
+                snippet: true,
+                ..Completion::plain(
+                    method.name.strip_prefix("view.").expect("method namespace"),
+                    CompletionKind::Function,
+                )
+            }));
+            return methods;
+        }
         if let Some(owner) = value_owner(analysis, file, offset, &token[..dot]) {
             if matches!(analysis.def(owner).info, DefInfo::Array { .. }) {
                 return builtins::ARRAY_METHODS
                     .iter()
+                    .chain(builtins::BORROW_METHODS)
                     .map(|method| Completion {
                         detail: Some(method.signature.into()),
                         documentation: Some(builtins::describe(method)),
@@ -1562,6 +1587,7 @@ pub fn completions(analysis: &Analysis, file: FileId, offset: usize) -> Vec<Comp
                             method
                                 .name
                                 .strip_prefix("array.")
+                                .or_else(|| method.name.strip_prefix("view."))
                                 .expect("method namespace"),
                             CompletionKind::Function,
                         )

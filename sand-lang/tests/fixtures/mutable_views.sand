@@ -1,0 +1,52 @@
+#![pack(namespace = "language_probe", minecraft = "26.2")]
+
+global state Result { calls: number }
+
+fn add(by: number, target: &mut number) -> number {
+    Result.calls += 1;
+    target += by;
+    if by == 4 { return target; }
+    return target;
+}
+
+fn exchange(first: &mut number, second: &mut number) {
+    let old = first;
+    first = second;
+    second = old;
+}
+
+fn append_later(items: &mut Vec<number>) {
+    wait(1, server = true);
+    items.push(19);
+}
+
+pub fn run() {
+    Result.calls = 0;
+    let mut values: Vec<number> = [2, 3, 5, 7];
+    let mut fixed = [11, 13];
+    let mut outcome = 0;
+    let index = 1;
+    if values.len() == 4 {
+        let view = values.borrow_slice_mut(1, 3);
+        let head = fixed.borrow_slice_mut(0, 1);
+        view[index] += 6;
+        outcome = add(4, view[0]);
+        exchange(view[0], head[0]);
+        if view.len() == 2 {
+            let sub = view.borrow_slice_mut(1, 2);
+            sub[0] += 1;
+            let absent = 5;
+            let _skipped = add(1, sub[absent]);
+        }
+        head[0] += 1;
+    }
+    append_later(values);
+    if outcome == 7 && Result.calls == 1 && fixed[0] == 8 && fixed[1] == 13
+        && values.len() == 5 && values[0] == 2 && values[1] == 11
+        && values[2] == 12 && values[3] == 7 && values[4] == 19
+    {
+        raw!("say __SAND_LANGUAGE_OK__");
+    } else {
+        raw!("say __SAND_LANGUAGE_FAILED__");
+    }
+}

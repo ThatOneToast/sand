@@ -198,7 +198,20 @@ impl Cx {
                     .skip(usize::from(signature.receiver.is_some()))
                     .map(|(_, _, ty)| *ty)
                     .collect();
-                if expected != found || expected_return != slots.ret.as_ref().map(|(_, ty)| *ty) {
+                let receiver_count = usize::from(signature.receiver.is_some());
+                let expected_borrow = signature
+                    .params
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, param)| param.borrowed.then_some(index));
+                let found_borrow = slots
+                    .writebacks
+                    .iter()
+                    .filter_map(|writeback| writeback.index.checked_sub(receiver_count));
+                if expected != found
+                    || expected_return != slots.ret.as_ref().map(|(_, ty)| *ty)
+                    || !expected_borrow.eq(found_borrow)
+                {
                     let method = &self.defs[method.0];
                     self.diagnostics.push(
                         Diagnostic::error(

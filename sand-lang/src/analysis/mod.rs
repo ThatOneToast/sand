@@ -715,6 +715,7 @@ fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analy
         test_functions: Default::default(),
         breakpoints: BTreeMap::new(),
         debug_sites: BTreeMap::new(),
+        borrow_locks: BTreeMap::new(),
         roster_roles: BTreeMap::new(),
         event_handlers: BTreeMap::new(),
         event_composition: Default::default(),
@@ -732,6 +733,16 @@ fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analy
     cx.evaluate_structs();
     cx.evaluate_declarations();
     let program = cx.lower();
+    for reference in &cx.references {
+        if cx.borrow_locked(reference.def, reference.file, reference.span) {
+            cx.diagnostics.push(Diagnostic::error(
+                "borrow",
+                reference.file,
+                reference.span,
+                "this collection or view is already mutably borrowed in this block",
+            ));
+        }
+    }
     for (&(file, offset), site) in &cx.debug_sites {
         if site.matched.is_none() {
             cx.diagnostics.push(Diagnostic::error(
@@ -851,6 +862,7 @@ struct Cx {
     test_functions: std::collections::BTreeSet<DefId>,
     breakpoints: BTreeMap<String, (FileId, Span)>,
     debug_sites: BTreeMap<(FileId, usize), DebugSite>,
+    borrow_locks: BTreeMap<DefId, Vec<(FileId, Span)>>,
     roster_roles: BTreeMap<DefId, (pc::FieldReference, DefId)>,
     /// Handlers of each custom event, in declaration order.
     event_handlers: BTreeMap<DefId, Vec<EventHandler>>,
@@ -923,7 +935,14 @@ pub struct VanillaUse {
 pub(crate) struct FnSlots {
     params: Vec<(String, DefId, Ty)>,
     ret: Option<(String, Ty)>,
-    receiver_out: Option<(String, Ty)>,
+    writebacks: Vec<BorrowWriteback>,
+}
+
+#[derive(Debug, Clone)]
+struct BorrowWriteback {
+    index: usize,
+    field: String,
+    ty: Ty,
 }
 
 type Resolved = Result<(DefId, Vec<Reference>), Box<Diagnostic>>;
@@ -3002,7 +3021,8 @@ impl Cx {
         let mut params = Vec::new();
         let mut seen = HashSet::new();
         let mut rendered = Vec::new();
-        for param in declared {
+        let mut writebacks = Vec::new();
+        for (index, param) in declared.iter().enumerate() {
             if !seen.insert(param.name.name.clone()) {
                 self.error(
                     "duplicate",
@@ -3012,6 +3032,26 @@ impl Cx {
                 );
             }
             let ty = self.resolve_type(module, &param.ty);
+            if param.borrowed {
+                if self.defs[owner.0].kind == DefKind::Event {
+                    self.error(
+                        "borrow",
+                        file,
+                        param.span,
+                        "event payloads are owned values",
+                    );
+                } else {
+                    let field = if param.name.name == "self" {
+                        // Keep the generated layout of existing mutable receivers.
+                        format!("f{}_receiver_out", owner.0)
+                    } else {
+                        format!("f{}_borrow_{index}_out", owner.0)
+                    };
+                    let base = self.slot(field.clone());
+                    self.value_slots(&base, ty);
+                    writebacks.push(BorrowWriteback { index, field, ty });
+                }
+            }
             if param.name.name == "self"
                 && let Some(receiver) = self
                     .methods
@@ -3025,9 +3065,14 @@ impl Cx {
                 ));
             } else {
                 rendered.push(format!(
-                    "{}{}: {}",
-                    if param.mutable { "mut " } else { "" },
+                    "{}{}: {}{}",
+                    if param.mutable && !param.borrowed {
+                        "mut "
+                    } else {
+                        ""
+                    },
                     param.name.name,
+                    if param.borrowed { "&mut " } else { "" },
                     self.ty_name(ty)
                 ));
             }
@@ -3070,28 +3115,12 @@ impl Cx {
         if let DefInfo::Function { signature: s, .. } = &mut self.defs[owner.0].info {
             *s = signature;
         }
-        let receiver_out = self
-            .methods
-            .get(&owner)
-            .filter(|method| {
-                !method.state_receiver
-                    && method
-                        .receiver
-                        .as_ref()
-                        .is_some_and(|r| r.borrowed && r.mutable)
-            })
-            .and_then(|_| params.first())
-            .map(|(_, _, ty)| (format!("f{}_receiver_out", owner.0), *ty));
-        if let Some((field, ty)) = &receiver_out {
-            let base = self.slot(field.clone());
-            self.value_slots(&base, *ty);
-        }
         self.fn_slots.insert(
             owner,
             FnSlots {
                 params,
                 ret,
-                receiver_out,
+                writebacks,
             },
         );
     }
@@ -4173,14 +4202,18 @@ impl Cx {
                 let _ = field;
             }
         }
-        if let Some(slots) = &slots
-            && let Some((output, ty)) = &slots.receiver_out
-            && let Some((_, receiver, _)) = slots.params.first()
-        {
-            body.receiver_out = Some((self.local_ref(*receiver), self.slot(output.clone()), *ty));
+        if let Some(slots) = &slots {
+            for writeback in &slots.writebacks {
+                let local = slots.params[writeback.index].1;
+                body.borrow_outputs.push((
+                    self.local_ref(local),
+                    self.slot(writeback.field.clone()),
+                    writeback.ty,
+                ));
+            }
         }
         let mut ops = self.lower_block(&mut body, &function.body);
-        self.finish_receiver(&body, function.body.span, &mut ops);
+        self.finish_borrows(&body, function.body.span, &mut ops);
         if let Some((_, ty)) = slots.as_ref().and_then(|s| s.ret.as_ref())
             && !block_returns(&function.body)
         {
@@ -5064,11 +5097,19 @@ impl Cx {
         }
     }
 
+    fn borrow_locked(&self, def: DefId, file: FileId, span: Span) -> bool {
+        self.borrow_locks.get(&def).is_some_and(|locks| {
+            locks
+                .iter()
+                .any(|(source, extent)| *source == file && extent.contains(span.start))
+        })
+    }
+
     fn borrowed_slice_parts<'a>(
         &mut self,
         body: &mut BodyCx,
         value: &'a Expr,
-    ) -> Option<(DefId, [&'a Expr; 2])> {
+    ) -> Option<(DefId, [&'a Expr; 2], bool)> {
         let Expr::Method {
             receiver,
             name,
@@ -5081,16 +5122,17 @@ impl Cx {
                 "slice",
                 body.file,
                 value.span(),
-                "initialize a borrowed slice with borrow_slice(start, end)",
+                "initialize a borrowed view with borrow_slice(start, end) or borrow_slice_mut(start, end)",
             );
             return None;
         };
-        if name.name != "borrow_slice" {
+        let mutable = name.name == "borrow_slice_mut";
+        if name.name != "borrow_slice" && !mutable {
             self.error(
                 "slice",
                 body.file,
                 value.span(),
-                "initialize a borrowed slice with borrow_slice(start, end)",
+                "initialize a borrowed view with borrow_slice(start, end) or borrow_slice_mut(start, end)",
             );
             return None;
         }
@@ -5099,7 +5141,7 @@ impl Cx {
                 "slice",
                 body.file,
                 value.span(),
-                "use `borrow_slice(start, end)`",
+                format!("use `{}(start, end)`", name.name),
             );
             return None;
         };
@@ -5121,27 +5163,59 @@ impl Cx {
             );
             return None;
         }
-        let Some(local) = Self::local_of(body, receiver).filter(|local| {
-            matches!(
-                self.defs[local.0].info,
-                DefInfo::Local { mutable: false, .. }
-            )
-        }) else {
+        let Some(local) = Self::local_of(body, receiver) else {
             self.error(
                 "slice",
                 body.file,
                 receiver.span(),
-                "`borrow_slice` needs an immutable local array, vector, string, or borrowed view",
+                "a borrowed view requires a local collection or view",
             );
             return None;
         };
+        if let Some(view) = body.borrowed_slices.get(&local) {
+            if mutable && !view.mutable {
+                self.error(
+                    "slice",
+                    body.file,
+                    receiver.span(),
+                    "cannot borrow a read-only view mutably",
+                );
+                return None;
+            }
+        } else {
+            let local_mutable = matches!(
+                self.defs[local.0].info,
+                DefInfo::Local { mutable: true, .. }
+            );
+            let ty = self.local_ty(local);
+            if local_mutable != mutable || (mutable && ty == Ty::String) {
+                let requirement = if mutable {
+                    "a mutable local array or vector"
+                } else {
+                    "an immutable local array, vector, string, or borrowed view"
+                };
+                self.error(
+                    "slice",
+                    body.file,
+                    receiver.span(),
+                    format!("`{}` needs {requirement}", name.name),
+                );
+                return None;
+            }
+        }
+        if let Some(method) = crate::builtins::BORROW_METHODS
+            .iter()
+            .find(|method| method.name.strip_prefix("view.") == Some(&name.name))
+        {
+            self.references_builtin(body.file, name.span, method);
+        }
         body.used.insert(local);
         self.references.push(Reference {
             file: body.file,
             span: receiver.span(),
             def: local,
         });
-        Some((local, [from, to]))
+        Some((local, [from, to], mutable))
     }
 
     fn lower_borrowed_slice_loop(
@@ -5153,10 +5227,20 @@ impl Cx {
         span: Span,
         ops: &mut Vec<pc::Operation>,
     ) {
-        let Some((local, [from, to])) = self.borrowed_slice_parts(body, value) else {
+        let Some((local, [from, to], _)) = self.borrowed_slice_parts(body, value) else {
             return;
         };
         let depth = body.temp_depth;
+        if body
+            .borrowed_slices
+            .get(&local)
+            .is_some_and(|parent| parent.mutable)
+        {
+            self.borrow_locks
+                .entry(local)
+                .or_default()
+                .push((body.file, block.span));
+        }
         let (source, bounds) = if let Some(parent) = body.borrowed_slices.get(&local).cloned() {
             let bounds = [self.temp(body), self.temp(body)];
             if self.emit(body, &bounds[0], Ty::Number, from, ops).is_none()
@@ -6127,6 +6211,7 @@ enum LoopKind {
 struct BorrowedSlice {
     source: DefId,
     bounds: [pc::FieldReference; 2],
+    mutable: bool,
 }
 
 #[derive(Clone)]
@@ -6147,8 +6232,8 @@ struct BodyCx {
     temp_depth: usize,
     /// The return slot, when the function returns a value.
     ret: Option<(pc::FieldReference, Ty)>,
-    /// Mutable borrowed receiver output, separate from recursive frame slots.
-    receiver_out: Option<(pc::FieldReference, pc::FieldReference, Ty)>,
+    /// Mutable borrowed output, separate from recursive frame slots.
+    borrow_outputs: Vec<(pc::FieldReference, pc::FieldReference, Ty)>,
     /// Nesting depth of `for player in players()` loops.
     player_loops: usize,
     /// Locals read and reassigned, for lints.
@@ -6198,7 +6283,7 @@ impl BodyCx {
             borrowed_slices: BTreeMap::new(),
             temp_depth: 0,
             ret: None,
-            receiver_out: None,
+            borrow_outputs: Vec::new(),
             player_loops: 0,
             used: HashSet::new(),
             assigned: HashSet::new(),

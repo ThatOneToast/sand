@@ -220,6 +220,7 @@ impl Cx {
                 0,
                 Param {
                     mutable: receiver.mutable,
+                    borrowed: receiver.borrowed && receiver.mutable,
                     name: Ident {
                         name: "self".into(),
                         span: self_span,
@@ -773,7 +774,7 @@ impl Cx {
                         "mutability",
                         body.file,
                         path.span,
-                        "a mutable method needs a mutable receiver; declare it with `let mut`",
+                        "a mutable borrow requires a writable place; declare a local with `let mut`",
                     );
                     return None;
                 }
@@ -790,19 +791,19 @@ impl Cx {
                 .place_value(body, place, true)
                 .map(|value| value.reference),
             _ => {
-                self.error("receiver", body.file, expr.span(), "a mutable method needs a variable or State field; store this value in `let mut` first");
+                self.error("receiver", body.file, expr.span(), "a mutable borrow requires a variable or State field; store this value in `let mut` first");
                 None
             }
         }
     }
 
-    pub(super) fn finish_receiver(
+    pub(super) fn finish_borrows(
         &mut self,
         body: &BodyCx,
         span: Span,
         ops: &mut Vec<pc::Operation>,
     ) {
-        if let Some((source, dest, ty)) = &body.receiver_out {
+        for (source, dest, ty) in &body.borrow_outputs {
             self.copy_value(dest, source, *ty, body.file, span, ops);
         }
     }

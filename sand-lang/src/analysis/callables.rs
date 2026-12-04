@@ -91,7 +91,11 @@ impl Cx {
     }
 
     fn named_function_type_in(&mut self, module: ModuleId, def: DefId, context: Context) -> Ty {
-        let Some(slots) = self.fn_slots.get(&def) else {
+        let Some(slots) = self
+            .fn_slots
+            .get(&def)
+            .filter(|slots| slots.writebacks.is_empty())
+        else {
             return Ty::Unknown;
         };
         self.callable_type(
@@ -117,6 +121,19 @@ impl Cx {
         let DefInfo::Function { id, .. } = &self.defs[function.0].info else {
             return None;
         };
+        if self
+            .fn_slots
+            .get(&function)
+            .is_some_and(|slots| !slots.writebacks.is_empty())
+        {
+            self.error(
+                "borrow",
+                body.file,
+                path.span,
+                "call a function with a mutable borrow directly",
+            );
+            return None;
+        }
         let id = id.clone();
         if !path.arguments().is_empty()
             || self.generics.origins.contains_key(&function)
@@ -380,7 +397,7 @@ impl Cx {
             FnSlots {
                 params,
                 ret,
-                receiver_out: None,
+                writebacks: Vec::new(),
             },
         );
         self.callables.dispatchers.insert(signature, def);
@@ -610,6 +627,15 @@ impl Cx {
     }
 
     fn closure_type_in(&mut self, module: ModuleId, closure: &ClosureExpr, context: Context) -> Ty {
+        if closure.parameters.iter().any(|param| param.borrowed) {
+            self.error(
+                "borrow",
+                self.package.module(module).file,
+                closure.span,
+                "closures take owned parameters",
+            );
+            return Ty::Unknown;
+        }
         let parameters = closure
             .parameters
             .iter()
@@ -675,6 +701,18 @@ impl Cx {
                 body.file,
                 closure.span,
                 "a closure cannot capture a borrowed slice",
+            );
+            return None;
+        }
+        if captured
+            .values()
+            .any(|local| self.borrow_locked(*local, body.file, closure.span))
+        {
+            self.error(
+                "borrow",
+                body.file,
+                closure.span,
+                "a closure cannot capture a collection while it is mutably borrowed",
             );
             return None;
         }

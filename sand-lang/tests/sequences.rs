@@ -252,3 +252,58 @@ fn views_accept_nested_bounds_and_inline_iteration_across_waits() {
             .any(|body| body.contains("data modify storage"))
     );
 }
+
+const MUTABLE: &str = include_str!("fixtures/mutable_views.sand");
+
+#[test]
+fn mutable_views_and_borrow_parameters_share_guarded_addresses() {
+    let analysis = analyze_one(MUTABLE);
+    compile(&analysis);
+    let program = serde_json::to_string(&analysis.program.unwrap()).unwrap();
+    assert!(program.contains("borrow_"));
+    assert!(program.contains("\"relation\":\"lt\""));
+    assert!(program.contains("\"op\":\"suspend\""));
+}
+
+#[test]
+fn mutable_views_reject_overlapping_access_and_explicit_borrows_reject_aliasing() {
+    for (old, new, expected) in [
+        (
+            "view[index] += 6;",
+            "values[1] = 9;",
+            "already mutably borrowed",
+        ),
+        ("sub[0] += 1;", "view[1] += 1;", "already mutably borrowed"),
+        (
+            "exchange(view[0], head[0]);",
+            "exchange(view[0], view[1]);",
+            "distinct storage roots",
+        ),
+        (
+            "let mut values: Vec<number>",
+            "let values: Vec<number>",
+            "needs a mutable local",
+        ),
+        (
+            "view[index] += 6;",
+            "let _copied = values.len();",
+            "already mutably borrowed",
+        ),
+        ("add(4, view[0])", "add(4, 7)", "not writable"),
+        (
+            "append_later(values);",
+            "append_later(Extra.items);",
+            "held across a wait must be local",
+        ),
+    ] {
+        let source = format!(
+            "{}\nglobal state Extra {{ items: Vec<number> }}",
+            MUTABLE.replacen(old, new, 1)
+        );
+        let diagnostics = errors(&analyze_one(&source));
+        assert!(
+            diagnostics.iter().any(|message| message.contains(expected)),
+            "{expected}: {diagnostics:?}"
+        );
+    }
+}

@@ -475,6 +475,7 @@ pub struct Analysis {
     pub tests: Vec<TestCase>,
     /// Authored breakpoint labels with their source locations.
     pub breakpoints: BTreeMap<String, (FileId, Span)>,
+    debug_candidates: Vec<DebugLine>,
     /// Every resolved reference.
     pub references: Vec<Reference>,
     /// Syntax, resolution, and type diagnostics.
@@ -656,12 +657,12 @@ pub fn snake_case(name: &str) -> String {
 
 /// Analyse a loaded package.
 pub fn analyze(package: Package) -> Analysis {
-    analyze_mode(package, false, &[])
+    analyze_mode(package, false, &[], &[])
 }
 
 /// Lower a package with its discovered test entry points enabled.
 pub fn analyze_tests(package: Package) -> Analysis {
-    analyze_mode(package, true, &[])
+    analyze_mode(package, true, &[], &[])
 }
 
 /// A request to pause before the first executable statement on a source line.
@@ -680,7 +681,31 @@ pub struct DebugLine {
 /// Use [`Analysis::breakpoints`] to discover the generated labels. The added sites
 /// use the same continuation and live controls as authored `breakpoint` calls.
 pub fn analyze_debug(package: Package, lines: &[DebugLine]) -> Analysis {
-    analyze_mode(package, false, lines)
+    analyze_mode(package, false, lines, &[])
+}
+
+/// Instrument eligible statements in whole files as well as explicit source lines.
+/// Wait ownership is inferred from the normal build of each source function.
+pub fn analyze_debug_files(package: Package, lines: &[DebugLine], files: &[FileId]) -> Analysis {
+    if files.is_empty() {
+        return analyze_debug(package, lines);
+    }
+    let discovery = analyze_mode(package.clone(), false, lines, files);
+    if discovery.has_errors() {
+        return discovery;
+    }
+    let mut sites = lines.to_vec();
+    let explicit = lines
+        .iter()
+        .map(|line| (line.file.0, line.line))
+        .collect::<BTreeSet<_>>();
+    sites.extend(
+        discovery
+            .debug_candidates
+            .into_iter()
+            .filter(|line| !explicit.contains(&(line.file.0, line.line))),
+    );
+    analyze_debug(package, &sites)
 }
 
 struct DebugSite {
@@ -690,7 +715,12 @@ struct DebugSite {
     matched: Option<Span>,
 }
 
-fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analysis {
+fn analyze_mode(
+    package: Package,
+    test_mode: bool,
+    lines: &[DebugLine],
+    discover: &[FileId],
+) -> Analysis {
     let mut cx = Cx {
         diagnostics: package.diagnostics.clone(),
         package,
@@ -724,6 +754,8 @@ fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analy
         test_functions: Default::default(),
         breakpoints: BTreeMap::new(),
         debug_sites: BTreeMap::new(),
+        debug_files: discover.iter().map(|file| file.0).collect(),
+        debug_candidates: BTreeMap::new(),
         borrow_locks: BTreeMap::new(),
         roster_roles: BTreeMap::new(),
         event_handlers: BTreeMap::new(),
@@ -771,12 +803,32 @@ fn analyze_mode(package: Package, test_mode: bool, lines: &[DebugLine]) -> Analy
         .diagnostics
         .iter()
         .any(|d| d.severity == crate::diagnostic::Severity::Error);
+    let debug_candidates = cx
+        .debug_candidates
+        .into_iter()
+        .map(|((file, line), (owner, has_executor))| {
+            let server = !has_executor
+                && matches!(
+                    cx.defs[owner.0].info,
+                    DefInfo::Function {
+                        context: Context::Server,
+                        ..
+                    }
+                );
+            DebugLine {
+                file: FileId(file),
+                line,
+                server,
+            }
+        })
+        .collect();
     Analysis {
         package: cx.package,
         defs: cx.defs,
         origins: cx.generics.origins,
         tests: cx.tests.into_values().collect(),
         breakpoints: cx.breakpoints,
+        debug_candidates,
         function_types: cx
             .fn_slots
             .into_iter()
@@ -871,6 +923,8 @@ struct Cx {
     test_functions: BTreeMap<DefId, testing::TestOptions>,
     breakpoints: BTreeMap<String, (FileId, Span)>,
     debug_sites: BTreeMap<(FileId, usize), DebugSite>,
+    debug_files: BTreeSet<usize>,
+    debug_candidates: BTreeMap<(usize, std::num::NonZeroU32), (DefId, bool)>,
     borrow_locks: BTreeMap<DefId, Vec<(FileId, Span)>>,
     roster_roles: BTreeMap<DefId, (pc::FieldReference, DefId)>,
     /// Handlers of each custom event, in declaration order.
@@ -4861,6 +4915,22 @@ impl Cx {
                     .with_help("the previous statement always returns or continues"),
                 );
                 break;
+            }
+            if self.debug_files.contains(&body.file.0)
+                && body.wait_block_depth == body.block_ends.len()
+                && !matches!(stmt, Stmt::Error(_))
+                && let Some(owner) = body.owner
+                && !self.test_functions.contains_key(&owner)
+            {
+                let line = self.package.files[body.file.0]
+                    .lines
+                    .utf16(stmt_span(stmt).start)
+                    .line;
+                if let Some(line) = std::num::NonZeroU32::new(line + 1) {
+                    self.debug_candidates
+                        .entry((body.file.0, line))
+                        .or_insert((owner, !body.loops.is_empty()));
+                }
             }
             if !self.debug_sites.is_empty() && !matches!(stmt, Stmt::Error(_)) {
                 let pause = self.lower_debug_site(body, stmt_span(stmt));

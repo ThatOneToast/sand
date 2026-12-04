@@ -4562,7 +4562,7 @@ mod tests {
                     || entry.canonical_path.starts_with("sand::advanced::")
             })
             .collect::<Vec<_>>();
-        assert_eq!(entries.len(), 1338);
+        assert_eq!(entries.len(), 1340);
         assert!(show(catalog, "sand::advanced::compiler::ArchetypeBinding").is_ok());
         assert!(show(catalog, "sand::advanced::compiler::NoiseTerrain").is_ok());
         for member in [

@@ -1757,6 +1757,28 @@ pub(super) fn validate(
                             );
                         }
                     }
+                    ArchetypeBinding::CurrentHealth { value } => {
+                        if !zombie {
+                            push(
+                                format!("{pointer}/value"),
+                                "current health bindings require a zombie archetype".into(),
+                            );
+                        }
+                        if !composed_score(&value.score) {
+                            push(
+                                format!("{pointer}/value/score"),
+                                "current health requires a score field of a composed entity State"
+                                    .into(),
+                            );
+                        }
+                        if !matches!(value.scale, 1.0 | 1000.0) {
+                            push(
+                                format!("{pointer}/value/scale"),
+                                "current health scale must be 1 for number or 1000 for float"
+                                    .into(),
+                            );
+                        }
+                    }
                     ArchetypeBinding::Effect {
                         effect,
                         seconds,

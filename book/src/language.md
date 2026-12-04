@@ -497,6 +497,9 @@ one copy of the executable per player and supplies `SAND_TEST_HOST`,
 `SAND_TEST_PORT`, `SAND_TEST_PLAYER`, and `SAND_TEST_MINECRAFT`. The client
 must connect using the supplied player name and stay online through the test.
 The runner disconnects the clients before the next test.
+
+Use `ticks = 20` to freeze the game clock during setup, advance it by exactly
+20 ticks after setup and any reload, and assert against the resulting state.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share
 the disposable world during one suite, so initialize any State a test relies on.
@@ -582,11 +585,18 @@ environment. For example, save this as `.zed/debug.json`:
 ```
 
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
-paused invocations at that site. Step Over runs to the next instrumented line
-that an invocation reaches. The adapter displays the source location of a
+paused invocations at that site. Step Over looks for the next instrumented line
+in the same source function. Step Into also arms instrumented lines in called
+functions. The adapter displays the source location of a
 paused continuation. When the adapter stops, it captures the named scalar
-locals retained in a pending continuation at that site. The Locals scope keeps
-showing that snapshot while Minecraft ticks.
+locals from the pending continuations it finds at that site. Each invocation
+has its own scope when more than one is pending. The scopes keep showing
+their snapshots while Minecraft ticks.
+
+Build with `sand lang build --break-file pack.sand` and pass
+`"breakFiles": ["pack.sand"]` in the Zed attach configuration to set
+breakpoints at eligible lines in that file from the editor. Use individual
+line flags to instrument fewer sites in larger packs.
 
 
 
@@ -1500,6 +1510,11 @@ The binding writes the base attribute on initialization and refreshes it on
 loaded reconciliation ticks. `MaxHealth` uses health points, where two points
 equal one heart. On release, the archetype stops applying the attribute and the
 entity retains the last applied base value.
+
+Bind `{ health: State.current_health }` to set current health from a numeric
+component field at initialization and when that field changes. Sand clamps
+the applied value to the mob's native maximum. Ordinary damage and healing
+remain in effect between State changes.
 
 Zombie archetypes can own equipment slots and refresh native effects. Add
 `when: State.flag` to equip or apply the effect only while that boolean is
@@ -3013,10 +3028,10 @@ command and State models as Rust. Today the language covers:
 | Area | Language | Rust-only for now |
 | --- | --- | --- |
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
-| Logic | recursive functions, borrowed method receivers, generics, static traits, function values, owned closures, destructuring, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
-| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, entity properties and checked NBT reads, effects, items, inventory counts, equipment slots, non-player velocity, experience, entity flags, and State archetype lifecycles, migrations and native flag bindings | advanced archetype property reconciliation |
-| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
-| World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, or vanilla biome sources, custom dimension rules, custom biome climate and spawn tables, authored ore veins, structure templates, jigsaw pools and structure sets, typed block data literals and copies | more biome sources and terrain feature families |
+| Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
+| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, zombie health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
+| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, single-parent same-cycle payload forwarding, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
+| World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |
 | Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars | VFX sequences |
 | Data | custom items, crafting/cooking/stonecutting/smithing upgrade and trim recipes, item/block/entity tags, conditional multi-pool loot, damage types, native world predicates, advancements, written books and notice dialogs | broader triggers, worldgen, interactive dialog flows |
 | Gameplay systems | checked inventory transfers, player-owned HUDs, native menus, projectiles, player progression, sessions, abilities, State combat, bounded jobs, display scenes, player checkpoints, encounters, statuses, and online rosters | advanced owned lifecycle policies |

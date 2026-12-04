@@ -14,6 +14,8 @@ pub struct TestCase {
     pub reload: bool,
     /// Connected fixture players required for the test.
     pub players: u8,
+    /// Optional number of game ticks advanced after setup and any reload.
+    pub ticks: Option<u32>,
     /// Declaration file.
     pub file: FileId,
     /// Declaration name span.
@@ -25,6 +27,7 @@ pub(super) struct TestOptions {
     pub(super) setup: Option<DefId>,
     reload: bool,
     players: u8,
+    ticks: Option<u32>,
 }
 
 impl Cx {
@@ -89,11 +92,24 @@ impl Cx {
                         }
                     }
                 }
+                (Some(key), AttrValue::Expr(value))
+                    if key.name == "ticks" && seen.insert("ticks") =>
+                {
+                    if let Some(count) =
+                        self.eval_i32(self.defs[def.0].module, file, value, Some(Ty::Number), None)
+                    {
+                        if let Ok(ticks) = u32::try_from(count) {
+                            options.ticks = Some(ticks);
+                        } else {
+                            self.error("test", file, value.span(), "test ticks must be nonnegative");
+                        }
+                    }
+                }
                 _ => self.error(
                     "test",
                     file,
                     arg.span,
-                    "use unique `setup = function`, `reload = true`, and `players = count` options",
+                    "use unique `setup = function`, `reload = true`, `players = count`, and `ticks = count` options",
                 ),
             }
         }
@@ -174,6 +190,7 @@ impl Cx {
                     setup,
                     reload: options.reload,
                     players: options.players,
+                    ticks: options.ticks,
                     file: d.file,
                     span: d.name_span,
                 },

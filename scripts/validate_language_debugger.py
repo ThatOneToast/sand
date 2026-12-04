@@ -19,9 +19,9 @@ from vanilla_reload_harness import ValidationFailure
 
 SOURCE = """#![pack(namespace = "line_debug", minecraft = "26.2")]
 global state Journal { value: number }
-pub fn run() {
-    let local = 41;
-    Journal.value = local;
+fn probe(value: number) {
+    let local = value;
+    Journal.value = echo(local);
     Journal.value += 1;
 }
 pub fn reset() { Journal.value = 0; }
@@ -29,10 +29,17 @@ pub fn entity_run() {
     let local = 73;
     Journal.value = local;
 }
+pub fn run() { probe(41); }
+pub fn run_two() { probe(41); probe(52); }
+fn echo(value: number) -> number {
+    return value;
+}
 """
 BREAKPOINTS = [
     "--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6",
     "--break-at", "pack.sand:11",
+    "--break-at-server", "pack.sand:16",
+    "--break-file", "pack.sand",
 ]
 
 
@@ -153,10 +160,17 @@ class DebuggerHarness(WorldGameplayHarness):
                 dap.request("initialize")
                 attach = dap.send("attach", {
                     "package": str(self.args.source), "rconPort": self.rcon_port,
-                    "breakAtServer": ["pack.sand:5", "pack.sand:6"],
+                    "breakAtServer": ["pack.sand:5", "pack.sand:6", "pack.sand:16"],
                     "breakAt": ["pack.sand:11"],
+                    "breakFiles": ["pack.sand"],
                 })
                 dap.event("initialized")
+                file_breakpoint = dap.request("setBreakpoints", {
+                    "source": {"path": str(self.args.source)},
+                    "breakpoints": [{"line": 4}],
+                })
+                if not file_breakpoint["breakpoints"][0]["verified"]:
+                    raise ValidationFailure("debug adapter", "expected an eligible line from --break-file")
                 reply = dap.request("setBreakpoints", {
                     "source": {"path": str(self.args.source)},
                     "breakpoints": [{"line": 5}, {"line": 3}],
@@ -180,6 +194,31 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
+                self.send("function line_debug:run_two")
+                dap.event("stopped")
+                self.assert_frame(dap, 5)
+                scopes = dap.request("scopes", {"frameId": 1})["scopes"]
+                values = set()
+                for scope in scopes:
+                    variables = dap.request("variables", {"variablesReference": scope["variablesReference"]})["variables"]
+                    values.update(item["value"] for item in variables if item["name"] == "local")
+                if values != {"41", "52"}:
+                    raise ValidationFailure("debug adapter", f"expected two server invocations, got {values}")
+                dap.request("continue", {"threadId": 1})
+                self.wait_value(53)
+                self.send("function line_debug:reset")
+                self.wait_value(0)
+                self.send("function line_debug:run")
+                dap.event("stopped")
+                self.assert_frame(dap, 5)
+                dap.request("stepIn", {"threadId": 1})
+                dap.event("stopped")
+                self.assert_frame(dap, 16)
+                self.wait_value(0)
+                dap.request("continue", {"threadId": 1})
+                self.wait_value(42)
+                self.send("function line_debug:reset")
+                self.wait_value(0)
                 self.load_test_chunk("minecraft:overworld")
                 dap.request("setBreakpoints", {
                     "source": {"path": str(self.args.source)},
@@ -196,7 +235,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "73" for item in variables):
                     raise ValidationFailure("debug adapter", f"expected entity local = 73, got {variables}")
-                self.wait_value(42)
+                self.wait_value(0)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(73)
                 dap.request("disconnect")

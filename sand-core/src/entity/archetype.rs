@@ -1214,6 +1214,9 @@ pub enum ArchetypeProperty {
         objective: String,
         scale: f64,
     },
+    /// Current native health set on changes to a portable State objective.
+    #[doc(hidden)]
+    PortableCurrentHealth { objective: String, scale: f64 },
     /// Idempotent named attribute modifier.
     AttributeModifier(AttributeModifierBinding),
     /// Unconditional status effect.
@@ -2927,7 +2930,7 @@ fn compile_definition_with_claims(
     dedup_commands(&mut component_cleanup);
     cleanup_commands.extend(component_cleanup);
     for property in &definition.properties {
-        cleanup_commands.extend(property_cleanup_commands(property));
+        cleanup_commands.extend(property_cleanup_commands(definition, property));
     }
     let mut component_objectives = fields
         .values()
@@ -3824,6 +3827,26 @@ fn compile_property(
                 RefreshPolicy::Every(Ticks::new(1)),
             )
         }
+        ArchetypeProperty::PortableCurrentHealth { objective, scale } => {
+            let (previous, clamped) = portable_health_objectives(definition);
+            objectives.extend([previous.clone(), clamped.clone()]);
+            (
+                vec![
+                    format!("execute if score @s {previous} = @s {objective} run return 0"),
+                    format!("scoreboard players operation @s {previous} = @s {objective}"),
+                    format!(
+                        "execute store result score @s {clamped} run attribute @s minecraft:max_health get {scale}"
+                    ),
+                    format!("scoreboard players operation @s {clamped} < @s {objective}"),
+                    format!(
+                        "execute if score @s {clamped} matches ..-1 run scoreboard players set @s {clamped} 0"
+                    ),
+                    store_current_health(&clamped, *scale),
+                ],
+                OwnershipPolicy::Exact,
+                RefreshPolicy::Every(Ticks::new(1)),
+            )
+        }
         ArchetypeProperty::AttributeModifier(binding) => {
             binding.validate(&id)?;
             if let NumericPropertySource::StateScore {
@@ -4270,6 +4293,25 @@ fn lower_attribute_modifier(
     }
 }
 
+fn portable_health_objectives(definition: &ArchetypeDefinition) -> (String, String) {
+    let objective = |purpose| {
+        sand_commands::ObjectiveName::logical(format!(
+            "{}.portable_health.{purpose}",
+            definition.id
+        ))
+        .as_str()
+        .to_owned()
+    };
+    (objective("previous"), objective("clamped"))
+}
+
+fn store_current_health(objective: &str, scale: f64) -> String {
+    format!(
+        "execute store result entity @s Health float {} run scoreboard players get @s {objective}",
+        1.0 / scale
+    )
+}
+
 fn lower_health(
     definition: &ArchetypeDefinition,
     binding: &HealthBinding,
@@ -4420,9 +4462,7 @@ fn lower_health(
             ));
         }
     }
-    commands.push(format!(
-        "execute store result entity @s Health float 1 run scoreboard players get @s {new_current}"
-    ));
+    commands.push(store_current_health(&new_current, 1.0));
     Ok(NativeLowering {
         commands,
         records: vec![ComponentRecord::function(
@@ -4516,7 +4556,10 @@ fn render_nbt_value(value: &EntityNbtValue) -> String {
     }
 }
 
-fn property_cleanup_commands(property: &ArchetypeProperty) -> Vec<String> {
+fn property_cleanup_commands(
+    definition: &ArchetypeDefinition,
+    property: &ArchetypeProperty,
+) -> Vec<String> {
     let owned = |policy: OwnershipPolicy| {
         matches!(
             policy,
@@ -4524,6 +4567,13 @@ fn property_cleanup_commands(property: &ArchetypeProperty) -> Vec<String> {
         )
     };
     match property {
+        ArchetypeProperty::PortableCurrentHealth { .. } => {
+            let (previous, clamped) = portable_health_objectives(definition);
+            vec![
+                format!("scoreboard players reset @s {previous}"),
+                format!("scoreboard players reset @s {clamped}"),
+            ]
+        }
         ArchetypeProperty::Health(_) | ArchetypeProperty::Attribute(_) => Vec::new(),
         ArchetypeProperty::AttributeModifier(binding) if owned(binding.ownership_policy()) => {
             vec![format!(
@@ -4615,6 +4665,9 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
                 ArchetypeProperty::Health(binding) => {
                     (NativePropertyKey::Health, binding.ownership_policy())
                 }
+                ArchetypeProperty::PortableCurrentHealth { .. } => {
+                    (NativePropertyKey::Health, OwnershipPolicy::Exact)
+                }
                 ArchetypeProperty::Attribute(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
@@ -4664,6 +4717,7 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
             ArchetypeProperty::Health(_)
                 | ArchetypeProperty::Attribute(_)
                 | ArchetypeProperty::PortableAttribute { .. }
+                | ArchetypeProperty::PortableCurrentHealth { .. }
                 | ArchetypeProperty::AttributeModifier(_)
                 | ArchetypeProperty::Effect(_)
                 | ArchetypeProperty::ConditionalEffect { .. }

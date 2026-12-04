@@ -24,6 +24,11 @@
       "type": "array",
       "items": { "type": "string" },
       "description": "Server-owned source lines used by sand lang build --break-at-server."
+    },
+    "breakFiles": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Package-relative files instrumented by sand lang build --break-file."
     }
   },
   "required": ["request", "package", "rconPort"]

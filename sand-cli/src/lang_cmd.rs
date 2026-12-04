@@ -197,6 +197,9 @@ struct DebugInput {
     /// Add a server-owned breakpoint at LINE or a package-relative FILE:LINE
     #[arg(long = "break-at-server", value_name = "[FILE:]LINE")]
     server: Vec<SourceLine>,
+    /// Instrument eligible lines in a package-relative source file
+    #[arg(long = "break-file", value_name = "FILE")]
+    files: Vec<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -243,7 +246,7 @@ impl SourceLine {
 
 impl DebugInput {
     fn analyze(&self) -> Result<Analysis> {
-        if self.entity.is_empty() && self.server.is_empty() {
+        if self.entity.is_empty() && self.server.is_empty() && self.files.is_empty() {
             return analyze(&self.input.path);
         }
         let root = package_root(&self.input.path)?;
@@ -261,7 +264,18 @@ impl DebugInput {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(sand_lang::analyze_debug(package, &sites))
+        let files = self
+            .files
+            .iter()
+            .map(|path| {
+                SourceLine {
+                    path: Some(path.clone()),
+                    line: std::num::NonZeroU32::MIN,
+                }
+                .resolve(&package)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(sand_lang::analyze_debug_files(package, &sites, &files))
     }
 }
 

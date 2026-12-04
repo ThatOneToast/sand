@@ -22,6 +22,13 @@ fn setup_reload() {
     Scores.loads = 0;
 }
 
+fn setup_tick() {
+    Scores.count = 0;
+    schedule(after_two_ticks, ticks = 2);
+}
+
+fn after_two_ticks() { Scores.count = 2; }
+
 #[test]
 fn scalar_and_text() -> bool {
     Scores.count = 5;
@@ -67,4 +74,9 @@ fn player_state_survives_reload() -> bool {
     }
     assert!(Scores.count == 2);
     return first == 1 && second == 1;
+}
+
+#[test(setup = setup_tick, ticks = 2)]
+fn scheduled_work_runs_at_the_requested_tick() -> bool {
+    return Scores.count == 2;
 }

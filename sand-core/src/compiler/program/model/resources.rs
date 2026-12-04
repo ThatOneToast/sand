@@ -886,8 +886,8 @@ pub struct EntityArchetypeDefinition {
  use_when = ["Projecting an archetype's State or defaults into native entity behavior"],
  avoid_when = ["Recording gameplay data referenced exclusively by Sand functions"],
  example = "use sand::advanced::compiler::ArchetypeBinding;",
- variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State.", Effect = "Apply an owned native effect.", Equipment = "Own a native equipment slot."),
- variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component."), Effect(effect = "Native effect identity.", seconds = "Duration per refresh.", amplifier = "Zero-based effect amplifier.", when = "Optional boolean component field."), Equipment(slot = "Native equipment slot.", item = "Item identity.", when = "Optional boolean component field.")),
+ variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State.", Effect = "Apply an owned native effect.", Equipment = "Own a native equipment slot.", CurrentHealth = "Apply current native health when its State source changes."),
+ variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component."), Effect(effect = "Native effect identity.", seconds = "Duration per refresh.", amplifier = "Zero-based effect amplifier.", when = "Optional boolean component field."), Equipment(slot = "Native equipment slot.", item = "Item identity.", when = "Optional boolean component field."), CurrentHealth(value = "Numeric field from a composed State component.")),
 )]
 pub enum ArchetypeBinding {
     /// Own a native entity tag, optionally gated by State.
@@ -934,6 +934,11 @@ pub enum ArchetypeBinding {
         /// Optional boolean component field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         when: Option<FieldReference>,
+    },
+    /// Set current health on initialization and when the source State changes.
+    CurrentHealth {
+        /// Numeric field from a composed State component.
+        value: ScaledField,
     },
 }
 

@@ -2394,6 +2394,25 @@
             "item"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set current health on initialization and when the source State changes.",
+          "properties": {
+            "kind": {
+              "const": "current_health",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ScaledField",
+              "description": "Numeric field from a composed State component."
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     },

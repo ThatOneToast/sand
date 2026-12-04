@@ -85,6 +85,9 @@ pub(crate) fn run(
                 )?;
             }
         }
+        if test.ticks.is_some() {
+            server.send("tick freeze")?;
+        }
         if let Some(setup) = &test.setup {
             server.send(&format!(
                 "execute in minecraft:overworld positioned 0 80 0 run function {setup}"
@@ -92,6 +95,9 @@ pub(crate) fn run(
         }
         if test.reload {
             server.reload(timeout)?;
+        }
+        if let Some(ticks) = test.ticks {
+            server.step(ticks, timeout)?;
         }
         let pass = format!(" __SAND_TEST_{index}_PASS__");
         let fail = format!(" __SAND_TEST_{index}_FAIL__");
@@ -121,6 +127,9 @@ pub(crate) fn run(
             line.ends_with(&done_suffix)
         })?;
         clients.disconnect(&mut server, timeout)?;
+        if test.ticks.is_some() {
+            server.send("tick unfreeze")?;
+        }
         if completed && passed {
             println!("ok {}", test.name);
         } else {
@@ -282,6 +291,44 @@ impl TestServer {
             "Minecraft reported a datapack error during test reload"
         );
         Ok(())
+    }
+
+    fn game_time(&mut self, timeout: Duration) -> Result<u64> {
+        self.send("time query gametime")?;
+        let mut time = None;
+        self.wait_for(timeout, "game time query", |line| {
+            time = line
+                .rsplit_once("The game time is ")
+                .and_then(|(_, value)| value.split_whitespace().next()?.parse().ok());
+            time.is_some()
+        })?;
+        time.context("Minecraft did not report its game time")
+    }
+
+    fn step(&mut self, ticks: u32, timeout: Duration) -> Result<()> {
+        if ticks == 0 {
+            return Ok(());
+        }
+        let start = self.game_time(timeout)?;
+        self.send(&format!("tick step {ticks}"))?;
+        let target = start + u64::from(ticks);
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !remaining.is_zero(),
+                "Minecraft did not advance {ticks} test ticks"
+            );
+            let current = self.game_time(remaining)?;
+            ensure!(
+                current <= target,
+                "Minecraft advanced past the requested test tick"
+            );
+            if current == target {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     fn stop(&mut self, timeout: Duration) -> Result<()> {

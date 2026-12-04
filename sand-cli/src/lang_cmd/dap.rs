@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 const THREAD: u32 = 1;
-const LOCALS: u32 = 1;
+const LOCALS: usize = 1;
 
 #[derive(Deserialize)]
 struct Request {
@@ -35,6 +35,8 @@ struct Attach {
     break_at: Vec<String>,
     #[serde(default)]
     break_at_server: Vec<String>,
+    #[serde(default)]
+    break_files: Vec<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +62,7 @@ struct SourceBreakpoint {
 
 struct Site {
     label: String,
+    owner: Option<sand_lang::DefId>,
     path: PathBuf,
     line: u32,
     column: u32,
@@ -81,6 +84,23 @@ struct LocalProbe {
     ty: sand_lang::Ty,
 }
 
+#[derive(Clone, Copy)]
+enum StepMode {
+    Idle,
+    Any,
+    Within(sand_lang::DefId),
+}
+
+impl StepMode {
+    fn includes(self, site: &Site) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Any => true,
+            Self::Within(owner) => site.owner == Some(owner),
+        }
+    }
+}
+
 struct Session {
     console: ConsoleSession,
     sites: Vec<Site>,
@@ -89,9 +109,9 @@ struct Session {
     selected: BTreeSet<usize>,
     releasing: BTreeSet<usize>,
     stopped: Option<usize>,
-    frame: Vec<Value>,
+    frames: Vec<Vec<Value>>,
     dimensions: Vec<String>,
-    stepping: bool,
+    stepping: StepMode,
 }
 
 impl Session {
@@ -101,6 +121,7 @@ impl Session {
             input: Input {
                 path: options.package,
             },
+            files: options.break_files,
             entity: options
                 .break_at
                 .iter()
@@ -190,8 +211,20 @@ impl Session {
                 !pending.is_empty(),
                 "breakpoint `{label}` has no compiled wait"
             );
+            let owner = analysis
+                .defs
+                .iter()
+                .enumerate()
+                .filter(|(_, def)| {
+                    def.file == *file
+                        && def.span.contains(span.start)
+                        && matches!(def.info, sand_lang::DefInfo::Function { .. })
+                })
+                .min_by_key(|(_, def)| def.span.end - def.span.start)
+                .map(|(id, _)| analysis.origin(sand_lang::DefId(id)));
             sites.push(Site {
                 label: label.clone(),
+                owner,
                 path: source.path.clone(),
                 line: position.line + 1,
                 column: position.col + 1,
@@ -219,9 +252,9 @@ impl Session {
             selected: BTreeSet::new(),
             releasing: BTreeSet::new(),
             stopped: None,
-            frame: Vec::new(),
+            frames: Vec::new(),
             dimensions,
-            stepping: false,
+            stepping: StepMode::Idle,
         })
     }
 
@@ -264,9 +297,12 @@ impl Session {
         let mut desired = self.initial.clone();
         desired.extend(&self.selected);
         desired.extend(self.stopped);
-        if self.stepping {
-            desired.extend(0..self.sites.len());
-        }
+        desired.extend(
+            self.sites
+                .iter()
+                .enumerate()
+                .filter_map(|(id, site)| self.stepping.includes(site).then_some(id)),
+        );
         for id in &self.releasing {
             desired.remove(id);
         }
@@ -316,7 +352,9 @@ impl Session {
             return Ok(None);
         }
         for id in self.armed.clone() {
-            if (!self.stepping && !self.selected.contains(&id)) || !self.pending(id)? {
+            if (!self.stepping.includes(&self.sites[id]) && !self.selected.contains(&id))
+                || !self.pending(id)?
+            {
                 continue;
             }
             let reason = if self.selected.contains(&id) {
@@ -324,9 +362,9 @@ impl Session {
             } else {
                 "step"
             };
-            self.frame = self.snapshot_frame(id)?;
+            self.frames = self.snapshot_frames(id)?;
             self.stopped = Some(id);
-            self.stepping = false;
+            self.stepping = StepMode::Idle;
             self.sync()?;
             return Ok(Some(json!({
                 "reason": reason, "threadId": THREAD, "allThreadsStopped": false,
@@ -336,16 +374,17 @@ impl Session {
         Ok(None)
     }
 
-    fn resume(&mut self, stepping: bool) -> Result<()> {
+    fn resume(&mut self, stepping: StepMode) -> Result<()> {
         if let Some(id) = self.stopped.take() {
             self.releasing.insert(id);
         }
-        self.frame.clear();
+        self.frames.clear();
         self.stepping = stepping;
         self.sync()
     }
 
-    fn snapshot_frame(&mut self, id: usize) -> Result<Vec<Value>> {
+    fn snapshot_frames(&mut self, id: usize) -> Result<Vec<Vec<Value>>> {
+        let mut snapshots = Vec::new();
         for frame in &self.sites[id].frames {
             if frame.variables.is_empty()
                 || !self
@@ -355,64 +394,75 @@ impl Session {
             {
                 continue;
             }
-            let mut queries = Vec::new();
-            if frame.query.starts_with("data get entity ") {
-                queries.extend(
-                    self.dimensions
-                        .iter()
-                        .map(|dimension| format!("execute in {dimension} run {}", frame.query)),
-                );
-            } else {
-                queries.push(frame.query.clone());
-            }
-            for query in queries {
-                let response = self.console.query(&query)?;
-                let Some((_, value)) = data_contents(&response) else {
-                    continue;
-                };
-                let Some(fields) = frame_fields(value) else {
-                    continue;
-                };
-                // Read the whole frame in one command. An armed breakpoint can
-                // replace its wait marker on the next tick.
-                return Ok(frame
-                    .variables
-                    .iter()
-                    .filter_map(|local| {
-                        let raw = fields.get(&local.field)?;
-                        let value = match local.ty {
-                            sand_lang::Ty::Bool if *raw == "0" => "false".into(),
-                            sand_lang::Ty::Bool if *raw == "1" => "true".into(),
-                            sand_lang::Ty::Float => raw.parse::<i32>().map_or_else(
-                                |_| (*raw).to_owned(),
-                                |score| (f64::from(score) / 1000.0).to_string(),
-                            ),
-                            _ => (*raw).to_owned(),
+            if let Some((selector, path)) = frame
+                .query
+                .strip_prefix("data get entity ")
+                .and_then(|query| query.split_once(' '))
+                && let Some(selector) = selector.strip_suffix(",limit=1]")
+            {
+                for dimension in &self.dimensions {
+                    let response = self.console.query(&format!(
+                        "execute in {dimension} as {selector},limit=16] run data get entity @s {path}"
+                    ))?;
+                    let mut remainder = response.as_str();
+                    // RCON concatenates feedback from the selected entities.
+                    while let Some((_, value)) = data_contents(remainder) {
+                        let Some((fields, rest)) = snbt_entries(value, '{', '}') else {
+                            break;
                         };
-                        Some(json!({ "name": local.name, "value": value, "variablesReference": 0 }))
-                    })
-                    .collect());
+                        snapshots.push(frame.variables(&fields));
+                        remainder = rest;
+                    }
+                }
+            } else if let Some(queue) = frame.query.strip_suffix("[0].frame") {
+                let response = self.console.query(queue)?;
+                if let Some((_, value)) = data_contents(&response)
+                    && let Some((entries, _)) = snbt_entries(value, '[', ']')
+                {
+                    for entry in entries {
+                        if let Some((fields, _)) = snbt_entries(entry, '{', '}')
+                            && let Some(value) = fields
+                                .iter()
+                                .find_map(|field| field.strip_prefix("frame:").map(str::trim))
+                            && let Some((fields, _)) = snbt_entries(value, '{', '}')
+                        {
+                            snapshots.push(frame.variables(&fields));
+                        }
+                    }
+                }
             }
         }
-        Ok(Vec::new())
+        snapshots.retain(|variables| !variables.is_empty());
+        Ok(snapshots)
     }
 
     fn scopes(&self) -> Value {
-        if self.frame.is_empty() {
-            json!({ "scopes": [] })
-        } else {
-            json!({ "scopes": [{ "name": "Locals", "presentationHint": "locals",
-                "variablesReference": LOCALS, "expensive": false }] })
-        }
+        let scopes = self
+            .frames
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                let name = if self.frames.len() == 1 {
+                    "Locals".to_owned()
+                } else {
+                    format!("Invocation {} locals", index + 1)
+                };
+                json!({ "name": name, "presentationHint": "locals",
+                "variablesReference": index + LOCALS, "expensive": false })
+            })
+            .collect::<Vec<_>>();
+        json!({ "scopes": scopes })
     }
 
     fn variables(&self, reference: &Value) -> Result<Value> {
-        ensure!(
-            reference.as_u64() == Some(u64::from(LOCALS)),
-            "unknown variable scope"
-        );
         ensure!(self.stopped.is_some(), "execution is running");
-        Ok(json!({ "variables": self.frame }))
+        let index = reference
+            .as_u64()
+            .and_then(|reference| usize::try_from(reference).ok())
+            .and_then(|reference| reference.checked_sub(LOCALS))
+            .context("unknown variable scope")?;
+        let variables = self.frames.get(index).context("unknown variable scope")?;
+        Ok(json!({ "variables": variables }))
     }
 
     fn stack_trace(&self) -> Value {
@@ -432,24 +482,25 @@ impl Session {
 }
 
 fn data_contents(response: &str) -> Option<(&str, &str)> {
-    response
-        .split_once(" has the following contents: ")
-        .or_else(|| response.split_once(" has the following entity data: "))
+    [
+        " has the following contents: ",
+        " has the following entity data: ",
+    ]
+    .into_iter()
+    .filter_map(|separator| response.split_once(separator))
+    .min_by_key(|(prefix, _)| prefix.len())
 }
 
 // Split the generated frame's top-level entries while preserving Minecraft's
 // display of nested lists, compounds, and quoted strings as the value text.
-fn frame_fields(value: &str) -> Option<BTreeMap<usize, &str>> {
-    let contents = value.strip_prefix('{')?.strip_suffix('}')?;
-    let mut fields = BTreeMap::new();
+fn snbt_entries(value: &str, open: char, close: char) -> Option<(Vec<&str>, &str)> {
+    let contents = value.strip_prefix(open)?;
+    let mut entries = Vec::new();
     let mut quote = None;
     let mut escaped = false;
-    let mut depth = 0usize;
+    let mut delimiters = vec![close];
     let mut start = 0;
-    for (offset, character) in contents
-        .char_indices()
-        .chain(std::iter::once((contents.len(), ',')))
-    {
+    for (offset, character) in contents.char_indices() {
         if let Some(delimiter) = quote {
             if escaped {
                 escaped = false;
@@ -462,20 +513,56 @@ fn frame_fields(value: &str) -> Option<BTreeMap<usize, &str>> {
         }
         match character {
             '\'' | '"' => quote = Some(character),
-            '{' | '[' => depth += 1,
-            '}' | ']' => depth = depth.checked_sub(1)?,
-            ',' if depth == 0 => {
-                if let Some((name, entry)) = contents[start..offset].trim().split_once(':')
-                    && let Some(index) = name.strip_prefix('f').and_then(|index| index.parse().ok())
-                {
-                    fields.insert(index, entry.trim());
+            '{' => delimiters.push('}'),
+            '[' => delimiters.push(']'),
+            '}' | ']' => {
+                if delimiters.pop()? != character {
+                    return None;
                 }
+                if delimiters.is_empty() {
+                    let entry = contents[start..offset].trim();
+                    if !entry.is_empty() {
+                        entries.push(entry);
+                    }
+                    return Some((entries, &contents[offset + 1..]));
+                }
+            }
+            ',' if delimiters.len() == 1 => {
+                entries.push(contents[start..offset].trim());
                 start = offset + 1;
             }
             _ => {}
         }
     }
-    (depth == 0 && quote.is_none()).then_some(fields)
+    None
+}
+
+impl FrameProbe {
+    fn variables(&self, entries: &[&str]) -> Vec<Value> {
+        let fields: BTreeMap<usize, &str> = entries
+            .iter()
+            .filter_map(|entry| {
+                let (name, value) = entry.split_once(':')?;
+                Some((name.strip_prefix('f')?.parse().ok()?, value.trim()))
+            })
+            .collect();
+        self.variables
+            .iter()
+            .filter_map(|local| {
+                let raw = fields.get(&local.field)?;
+                let value = match local.ty {
+                    sand_lang::Ty::Bool if *raw == "0" => "false".into(),
+                    sand_lang::Ty::Bool if *raw == "1" => "true".into(),
+                    sand_lang::Ty::Float => raw.parse::<i32>().map_or_else(
+                        |_| (*raw).to_owned(),
+                        |score| (f64::from(score) / 1000.0).to_string(),
+                    ),
+                    _ => (*raw).to_owned(),
+                };
+                Some(json!({ "name": local.name, "value": value, "variablesReference": 0 }))
+            })
+            .collect()
+    }
 }
 
 impl Drop for Session {
@@ -543,7 +630,7 @@ pub(super) fn run() -> Result<()> {
                             writer.response(&attach, Ok(json!({})))?;
                         }
                     }
-                    "continue" | "next" if success => writer.event(
+                    "continue" | "next" | "stepIn" if success => writer.event(
                         "continued",
                         json!({ "threadId": THREAD, "allThreadsContinued": true }),
                     )?,
@@ -602,19 +689,25 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
         "scopes" => Ok(session.scopes()),
         "variables" => session.variables(&request.arguments["variablesReference"]),
         "continue" => {
-            session.resume(false)?;
+            session.resume(StepMode::Idle)?;
             Ok(json!({ "allThreadsContinued": true }))
         }
-        "next" => {
-            ensure!(
-                session.stopped.is_some(),
-                "stop at a breakpoint before stepping"
-            );
-            session.resume(true)?;
+        "next" | "stepIn" => {
+            let id = session
+                .stopped
+                .context("stop at a breakpoint before stepping")?;
+            let mode = if request.command == "next" {
+                session.sites[id]
+                    .owner
+                    .map_or(StepMode::Any, StepMode::Within)
+            } else {
+                StepMode::Any
+            };
+            session.resume(mode)?;
             Ok(json!({}))
         }
         "pause" => {
-            session.stepping = true;
+            session.stepping = StepMode::Any;
             session.sync()?;
             Ok(json!({}))
         }
@@ -682,17 +775,21 @@ impl<W: Write> Protocol<W> {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::frame_fields;
+    use super::snbt_entries;
 
     #[test]
-    fn keeps_nested_values_and_quoted_separators_in_the_same_frame() {
-        let result =
-            frame_fields(r#"{f0: 7, f1: "a, \"b\"", f2: [{nested: 'x,y'}], f3: [I; 1, 2]}"#)
-                .unwrap();
-        assert_eq!(result[&0], "7");
-        assert_eq!(result[&1], r#""a, \"b\"""#);
-        assert_eq!(result[&2], "[{nested: 'x,y'}]");
-        assert_eq!(result[&3], "[I; 1, 2]");
-        assert!(frame_fields("{f0:[1, 2}").is_none());
+    fn keeps_quoted_separators_and_adjacent_rcon_feedback() {
+        let (result, rest) = snbt_entries(
+            r#"{f0: 7, f1: "a, \"b\"", f2: [{nested: 'x,y'}], f3: [I; 1, 2]}Marker"#,
+            '{',
+            '}',
+        )
+        .unwrap();
+        assert_eq!(result[0], "f0: 7");
+        assert_eq!(result[1], r#"f1: "a, \"b\"""#);
+        assert_eq!(result[2], "f2: [{nested: 'x,y'}]");
+        assert_eq!(result[3], "f3: [I; 1, 2]");
+        assert_eq!(rest, "Marker");
+        assert!(snbt_entries("{f0:[1, 2}", '{', '}').is_none());
     }
 }

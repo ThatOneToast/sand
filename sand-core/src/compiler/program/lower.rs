@@ -2638,7 +2638,7 @@ impl Lower<'_> {
                         &field.field,
                     ))
                 };
-                let properties = source
+                let mut properties = source
                     .bindings
                     .iter()
                     .map(|binding| {
@@ -2670,6 +2670,15 @@ impl Lower<'_> {
                                 ArchetypeProperty::PortableAttribute {
                                     attribute: ArchetypeBinding::zombie_attribute(attribute)
                                         .expect("validated zombie attribute"),
+                                    objective: state_objective(
+                                        &value.score.state.to_string(),
+                                        &value.score.field,
+                                    ),
+                                    scale: value.scale,
+                                }
+                            }
+                            ArchetypeBinding::CurrentHealth { value } => {
+                                ArchetypeProperty::PortableCurrentHealth {
                                     objective: state_objective(
                                         &value.score.state.to_string(),
                                         &value.score.field,
@@ -2729,6 +2738,9 @@ impl Lower<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+                properties.sort_by_key(|property| {
+                    matches!(property, ArchetypeProperty::PortableCurrentHealth { .. })
+                });
                 definitions.push(ArchetypeDefinition::portable(
                     source,
                     source.initialize.as_ref().map(callback),

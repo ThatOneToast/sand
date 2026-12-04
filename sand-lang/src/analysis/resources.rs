@@ -2468,7 +2468,7 @@ impl Cx {
                     entry,
                     "archetype binding",
                     &[],
-                    &["entity_tag", "when", "native", "attribute", "value", "effect", "seconds", "level", "equipment", "item"],
+                    &["entity_tag", "when", "native", "attribute", "value", "health", "effect", "seconds", "level", "equipment", "item"],
                 )?;
                 let safe_fields = |allowed: &[&str]| fields.keys().all(|key| allowed.contains(key));
                 match (
@@ -2477,8 +2477,9 @@ impl Cx {
                     fields.get("attribute"),
                     fields.get("effect"),
                     fields.get("equipment"),
+                    fields.get("health"),
                 ) {
-                    (Some(name), None, None, None, None) if safe_fields(&["entity_tag", "when"]) => {
+                    (Some(name), None, None, None, None, None) if safe_fields(&["entity_tag", "when"]) => {
                         let name = self.data_label_name(file, name, "archetype", "entity tag")?;
                         let when = match fields.get("when") {
                             Some(field) => Some(self.data_boolean_state(module, file, field)?),
@@ -2486,7 +2487,7 @@ impl Cx {
                         };
                         Some(pc::ArchetypeBinding::Tag { name, when })
                     }
-                    (None, Some(property), None, None, None) if safe_fields(&["native", "value"]) => {
+                    (None, Some(property), None, None, None, None) if safe_fields(&["native", "value"]) => {
                         let expr = self.data_expr(file, property, "a native entity flag name")?;
                         let property = match expr {
                             Expr::Path(path) if path.segments.len() == 1 => {
@@ -2523,36 +2524,24 @@ impl Cx {
                             value: self.data_bool(file, value)?,
                         })
                     }
-                    (None, None, Some(attribute), None, None) if safe_fields(&["attribute", "value"]) => {
+                    (None, None, Some(attribute), None, None, None) if safe_fields(&["attribute", "value"]) => {
                         let expr = self.data_expr(file, attribute, "an Attribute value")?;
                         let attribute = self.vanilla_value(module, file, expr, "Attribute")?;
-                        let value = fields.get("value");
-                        if let Some(DataValue::Expr(Expr::Place(place))) = value
-                            && place.projections.is_empty()
-                        {
-                            let (state, field, ty) = self.resolve_place(module, file, place)?;
-                            let scale = match ty {
-                                Ty::Number => Some(1.0),
-                                Ty::Float => Some(1000.0),
-                                _ => None,
-                            };
-                            if let Some(scale) = scale {
-                                return Some(pc::ArchetypeBinding::Attribute {
-                                    attribute,
-                                    value: pc::ScaledField {
-                                        score: self.field_reference(state, field)?,
-                                        scale,
-                                    },
-                                });
-                            }
-                        }
-                        self.error(
-                            "archetype", file, value.map_or(entry.span(), |value| value.span()),
-                            "an attribute binding needs a numeric State field as its `value`",
-                        );
-                        None
+                        let Some(value) = fields.get("value") else {
+                            self.error("archetype", file, entry.span(), "an attribute binding needs a numeric State field as its `value`");
+                            return None;
+                        };
+                        Some(pc::ArchetypeBinding::Attribute {
+                            attribute,
+                            value: self.data_archetype_number(module, file, value)?,
+                        })
                     }
-                    (None, None, None, Some(effect), None) if safe_fields(&["effect", "seconds", "level", "when"]) => {
+                    (None, None, None, None, None, Some(health)) if safe_fields(&["health"]) => {
+                        Some(pc::ArchetypeBinding::CurrentHealth {
+                            value: self.data_archetype_number(module, file, health)?,
+                        })
+                    }
+                    (None, None, None, Some(effect), None, None) if safe_fields(&["effect", "seconds", "level", "when"]) => {
                         let expr = self.data_expr(file, effect, "an Effect value")?;
                         let effect = self.vanilla_value(module, file, expr, "Effect")?;
                         let seconds = match fields.get("seconds") {
@@ -2569,7 +2558,7 @@ impl Cx {
                         };
                         Some(pc::ArchetypeBinding::Effect { effect, seconds, amplifier: (level - 1) as u8, when })
                     }
-                    (None, None, None, None, Some(slot)) if safe_fields(&["equipment", "item", "when"]) => {
+                    (None, None, None, None, Some(slot), None) if safe_fields(&["equipment", "item", "when"]) => {
                         let expr = self.data_expr(file, slot, "an EquipmentSlot value")?;
                         let id = self.vanilla_value(module, file, expr, "EquipmentSlot")?;
                         let slot = match serde_json::from_value(serde_json::Value::String(id)) {
@@ -2593,12 +2582,43 @@ impl Cx {
                     }
                     _ => {
                         self.error("archetype", file, entry.span(),
-                        "expected a tag, native flag, attribute, effect, or equipment binding with its corresponding fields");
+                        "expected a tag, native flag, attribute, current health, effect, or equipment binding with its corresponding fields");
                         None
                     }
                 }
             })
             .collect()
+    }
+
+    fn data_archetype_number(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        value: &DataValue,
+    ) -> Option<pc::ScaledField> {
+        if let DataValue::Expr(Expr::Place(place)) = value
+            && place.projections.is_empty()
+        {
+            let (state, field, ty) = self.resolve_place(module, file, place)?;
+            let scale = match ty {
+                Ty::Number => Some(1.0),
+                Ty::Float => Some(1000.0),
+                _ => None,
+            };
+            if let Some(scale) = scale {
+                return Some(pc::ScaledField {
+                    score: self.field_reference(state, field)?,
+                    scale,
+                });
+            }
+        }
+        self.error(
+            "archetype",
+            file,
+            value.span(),
+            "expected a numeric State field for this binding",
+        );
+        None
     }
 
     pub(super) fn collect_roster_roles(&mut self) {

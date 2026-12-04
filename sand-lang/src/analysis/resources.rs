@@ -1018,12 +1018,17 @@ impl Cx {
                     );
                     return;
                 };
-                let template = sand::component::StructureTemplate::new(location, source);
+                let template = sand::component::StructureTemplate::new(location.clone(), source);
                 if let Err(error) = template.validate() {
                     self.error("structure", file, *span, error.to_string());
                     return;
                 }
-                if let Some(Err(error)) = self.package.structure_assets.get(source) {
+                if source.starts_with("__sand_dependencies/") {
+                    self.error("structure", file, *span, "reserved structure asset path");
+                    return;
+                }
+                let key = self.package.asset_key(module, source);
+                if let Some(Err(error)) = self.package.structure_assets.get(&key) {
                     self.error(
                         "io",
                         file,
@@ -1038,7 +1043,11 @@ impl Cx {
                     file,
                     *span,
                 ));
-                out.structure_templates.push(template);
+                out.structure_templates.push(if key == *source {
+                    template
+                } else {
+                    sand::component::StructureTemplate::new(location, key)
+                });
             }
             DataKind::Biome => {
                 let precipitation =

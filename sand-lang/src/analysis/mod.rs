@@ -1021,6 +1021,24 @@ impl Cx {
         for index in 0..self.package.modules.len() {
             let module = ModuleId(index);
             let file = self.package.module(module).file;
+            for (name, target) in self.package.module(module).dependencies.clone() {
+                let source = &self.package.files[self.package.module(target).file.0];
+                let def = self.push_def(Def {
+                    kind: DefKind::Module,
+                    name: name.clone(),
+                    module,
+                    file: self.package.module(target).file,
+                    name_span: Span::default(),
+                    span: Span::default(),
+                    docs: source.ast.docs.clone(),
+                    is_pub: false,
+                    parent: None,
+                    info: DefInfo::Module {
+                        target: Some(target),
+                    },
+                });
+                self.scopes[module.0].insert(name, Binding { def, is_pub: false });
+            }
             let items = self.package.module(module).items.clone();
             for item in &items {
                 self.collect_item(module, file, item);
@@ -1493,6 +1511,7 @@ impl Cx {
 
     fn resolve_path(&mut self, from: ModuleId, path: &Path) -> Resolved {
         let file = self.package.module(from).file;
+        let crate_root = self.package.module(from).crate_root;
         let fail = |span: Span, message: String| {
             Err(Box::new(Diagnostic::error("resolve", file, span, message)))
         };
@@ -1531,7 +1550,7 @@ impl Cx {
         } else {
             match first.name.as_str() {
                 "crate" => {
-                    cur = Cur::Module(ModuleId(0));
+                    cur = Cur::Module(crate_root);
                     segments.next();
                 }
                 "self" => {
@@ -1558,8 +1577,8 @@ impl Cx {
                     let segment = segments.next().expect("peeked");
                     let Some(binding) = self.scopes[from.0].get(&segment.name) else {
                         let mut message = format!("cannot find `{}` in this scope", segment.name);
-                        if self.package.module(from).parent.is_some()
-                            && self.scopes[0].contains_key(&segment.name)
+                        if from != crate_root
+                            && self.scopes[crate_root.0].contains_key(&segment.name)
                         {
                             message.push_str(&format!(
                             "; it is defined at the crate root, so import it with `use crate::{};`",

@@ -126,6 +126,30 @@ Every generated identity derives from the namespace, module path, and item
 name: `fn grant` in `rewards.sand` becomes `arena:rewards/grant`, and
 `player state Hero` becomes the State `arena:hero`.
 
+### Local libraries
+
+Put a `sand.dependencies.json` next to `pack.sand` to import Sand libraries
+from other directories:
+
+```json
+{
+  "dependencies": [
+    { "name": "rewards", "path": "../shared/rewards" }
+  ]
+}
+```
+
+The library starts at `lib.sand`. Its public items are available through
+`use rewards::grant;`. A library's own `crate::` starts at its `lib.sand`,
+and it can declare dependencies in its own manifest. Library functions and
+resources are emitted into the host pack.
+
+Run `sand lang lock` and commit `sand.dependencies.lock` to pin the local
+library graph, source files, and declared structure assets by SHA-256. Builds
+with the lockfile check that content locally. Rerun the command when changing
+the pinned libraries. Keep the libraries available at the relative paths in
+the manifest, for example as vendored directories or Git submodules.
+
 ## Declarations
 
 | Item | Meaning |

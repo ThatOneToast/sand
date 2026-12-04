@@ -1213,6 +1213,13 @@ fn match_pattern(pair: P<'_>) -> MatchPattern {
     }
 }
 
+pub(crate) fn is_identifier(text: &str) -> bool {
+    SandParser::parse(Rule::ident, text)
+        .ok()
+        .and_then(|mut pairs| pairs.next())
+        .is_some_and(|pair| pair.as_str() == text)
+}
+
 fn variant_pattern(pair: P<'_>) -> MatchPattern {
     let span = span(&pair);
     let mut parts = pair.into_inner();

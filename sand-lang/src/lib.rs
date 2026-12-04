@@ -61,7 +61,7 @@ pub use analysis::{
     Ty, analyze, analyze_debug, analyze_tests,
 };
 pub use diagnostic::{Diagnostic, Severity};
-pub use package::{Package, ROOT_FILE, find_root, load};
+pub use package::{DEPENDENCY_LOCK, Package, ROOT_FILE, find_root, load, load_for_lock};
 pub use source::{DiskFiles, FileId, FileProvider, LineIndex, OverlayFiles};
 
 use std::path::Path;

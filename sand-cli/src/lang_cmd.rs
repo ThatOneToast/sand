@@ -55,6 +55,8 @@ enum Command {
     },
     /// Type-check a Sand language package without writing files
     Check(Input),
+    /// Pin local libraries and assets in the package's offline lockfile
+    Lock(Input),
     /// Compile a Sand language package into a datapack directory
     Build {
         #[command(flatten)]
@@ -300,6 +302,24 @@ pub fn run(args: LangArgs) -> Result<()> {
             Ok(())
         }
         Command::Fmt { input, check } => format_package(&input.path, check),
+        Command::Lock(input) => {
+            let root = package_root(&input.path)?;
+            let package = sand_lang::load_for_lock(&root, &DiskFiles);
+            let analysis = sand_lang::analyze(package);
+            report(&analysis)?;
+            let lock = root.with_file_name(sand_lang::DEPENDENCY_LOCK);
+            let mut staged = tempfile::NamedTempFile::new_in(
+                lock.parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new(".")),
+            )?;
+            staged.write_all(analysis.package.dependency_lock().as_bytes())?;
+            staged
+                .persist(&lock)
+                .with_context(|| format!("cannot write {}", lock.display()))?;
+            println!("{} {}", "Locked".green().bold(), lock.display());
+            Ok(())
+        }
         Command::Check(input) => {
             let analysis = analyze(&input.path)?;
             let diagnostics = report(&analysis)?;
@@ -909,7 +929,7 @@ pub fn format_package(path: &Path, check: bool) -> Result<()> {
         bail!("cannot format a package with syntax or module-loading errors");
     }
     let mut changed = Vec::new();
-    for file in &analysis.package.files {
+    for file in analysis.package.owned_files() {
         let formatted = sand_lang::format::format(&file.text)
             .map_err(|_| anyhow::anyhow!("cannot format {}: syntax errors", file.path.display()))?;
         if formatted != file.text {

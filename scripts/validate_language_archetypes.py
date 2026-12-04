@@ -39,6 +39,29 @@ class ArchetypeHarness(WorldGameplayHarness):
         self.check("RELEASED_NATIVE", "unless data entity @e[tag=binding_a,limit=1] {NoGravity:1b}")
         self.check("OTHER_KEPT", "if data entity @e[tag=binding_b,limit=1] {NoGravity:1b}")
 
+        for name, x in [("guard_a", 0), ("guard_b", 2)]:
+            self.send(f'summon minecraft:zombie {x} 120 0 {{Tags:["{name}"],NoAI:1b}}')
+            self.send(f"execute as @e[tag={name},limit=1] run function archetype_bindings:attach_guard")
+        self.send("scoreboard objectives add archetype_probe dummy")
+        self.send("execute as @e[tag=guard_a,limit=1] run function archetype_bindings:upgrade_guard")
+        self.eventually(
+            "GUARD_REFRESH", "if entity @e[tag=guard_a,nbt={attributes:[{id:\"minecraft:max_health\",base:48.0d}]}]"
+        )
+        for name, health, speed in [("guard_a", 48, 250), ("guard_b", 32, 125)]:
+            self.send(
+                f"execute store result score #health archetype_probe run attribute "
+                f"@e[tag={name},limit=1] minecraft:max_health base get"
+            )
+            self.send(
+                f"execute store result score #speed archetype_probe run attribute "
+                f"@e[tag={name},limit=1] minecraft:movement_speed base get 1000"
+            )
+            self.check(
+                name.upper(),
+                f"if score #health archetype_probe matches {health} "
+                f"if score #speed archetype_probe matches {speed}",
+            )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -2640,6 +2640,17 @@ impl Lower<'_> {
                                 .ownership(OwnershipPolicy::Exact)
                                 .refresh(RefreshPolicy::Initialize),
                         ),
+                        ArchetypeBinding::Attribute { attribute, value } => {
+                            ArchetypeProperty::PortableAttribute {
+                                attribute: ArchetypeBinding::zombie_attribute(attribute)
+                                    .expect("validated zombie attribute"),
+                                objective: state_objective(
+                                    &value.score.state.to_string(),
+                                    &value.score.field,
+                                ),
+                                scale: value.scale,
+                            }
+                        }
                     })
                     .collect();
                 definitions.push(ArchetypeDefinition::portable(

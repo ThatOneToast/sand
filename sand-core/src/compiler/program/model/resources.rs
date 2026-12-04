@@ -1,5 +1,5 @@
 //! Owned portable data resources: custom items, recipes, and registry tags.
-use super::{FieldReference, FunctionReference, ScoreOperand, TextPart, Weather};
+use super::{FieldReference, FunctionReference, ScaledField, ScoreOperand, TextPart, Weather};
 use crate::entity::{EntityNbtProperty, Migration};
 use sand_components::{EntityTypeId, MobCategory, ResourceLocation, SpawnCost, SpawnEntry};
 use schemars::JsonSchema;
@@ -875,19 +875,19 @@ pub struct EntityArchetypeDefinition {
     pub bindings: Vec<ArchetypeBinding>,
 }
 
-/// Native tags and boolean entity properties managed by an archetype.
+/// Native entity tags, flags, and attributes managed by an archetype.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[sand_macros::api(
  registry = sand_api_contract, path = "sand::advanced::compiler::ArchetypeBinding", module = "sand::advanced::compiler",
- summary = "Native tags and boolean entity properties managed by an archetype.",
+ summary = "Native entity tags, flags, and attributes managed by an archetype.",
  context = "Bindings are applied at initialization and repaired through canonical archetype reconciliation.",
- minecraft = "Materializes native entity tags and typed NBT flags. Removing the archetype releases these properties.",
+ minecraft = "Materializes native entity tags, NBT flags, and base attributes.",
  use_when = ["Projecting an archetype's State or defaults into native entity behavior"],
  avoid_when = ["Recording gameplay data referenced exclusively by Sand functions"],
  example = "use sand::advanced::compiler::ArchetypeBinding;",
- variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag."),
- variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization.")),
+ variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State."),
+ variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component.")),
 )]
 pub enum ArchetypeBinding {
     /// Own a native entity tag, optionally gated by State.
@@ -905,6 +905,13 @@ pub enum ArchetypeBinding {
         /// Value assigned at initialization.
         value: bool,
     },
+    /// Reconcile a zombie base attribute from numeric entity State.
+    Attribute {
+        /// Native attribute registry identity.
+        attribute: String,
+        /// Numeric field from a composed State component.
+        value: ScaledField,
+    },
 }
 
 impl ArchetypeBinding {
@@ -915,6 +922,20 @@ impl ArchetypeBinding {
             && name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_.-+".contains(&byte))
+    }
+
+    pub(in crate::compiler::program) fn zombie_attribute(
+        attribute: &str,
+    ) -> Option<sand_components::AttributeType> {
+        use sand_components::AttributeType;
+        [
+            AttributeType::MaxHealth,
+            AttributeType::MovementSpeed,
+            AttributeType::AttackDamage,
+            AttributeType::Armor,
+        ]
+        .into_iter()
+        .find(|candidate| candidate.as_str() == attribute)
     }
 
     pub(in crate::compiler::program) fn valid_native_flag(property: EntityNbtProperty) -> bool {

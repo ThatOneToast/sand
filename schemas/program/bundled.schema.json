@@ -2235,7 +2235,7 @@
       "description": "A number supplied to a command: a constant or a scaled State field."
     },
     "ArchetypeBinding": {
-      "description": "Native tags and boolean entity properties managed by an archetype.",
+      "description": "Native entity tags, flags, and attributes managed by an archetype.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -2287,6 +2287,30 @@
           "required": [
             "kind",
             "property",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reconcile a zombie base attribute from numeric entity State.",
+          "properties": {
+            "attribute": {
+              "description": "Native attribute registry identity.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "attribute",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ScaledField",
+              "description": "Numeric field from a composed State component."
+            }
+          },
+          "required": [
+            "kind",
+            "attribute",
             "value"
           ],
           "type": "object"

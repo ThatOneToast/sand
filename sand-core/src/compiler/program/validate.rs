@@ -1701,6 +1701,21 @@ pub(super) fn validate(
             }
             for (index, binding) in archetype.bindings.iter().enumerate() {
                 let pointer = format!("{ptr}/bindings/{index}");
+                let composed_score = |reference: &FieldReference| {
+                    archetype.components.contains(&reference.state)
+                        && program
+                            .modules
+                            .iter()
+                            .flat_map(|module| &module.states)
+                            .any(|state| {
+                                state.id == reference.state
+                                    && state.scope == "entity"
+                                    && state
+                                        .fields
+                                        .iter()
+                                        .any(|field| field.name == reference.field && !field.timer)
+                            })
+                };
                 match binding {
                     ArchetypeBinding::Tag { name, when } => {
                         if !ArchetypeBinding::valid_tag(name) {
@@ -1710,18 +1725,7 @@ pub(super) fn validate(
                             );
                         }
                         if let Some(when) = when
-                            && (!archetype.components.contains(&when.state)
-                                || !program
-                                    .modules
-                                    .iter()
-                                    .flat_map(|module| &module.states)
-                                    .any(|state| {
-                                        state.id == when.state
-                                            && state.scope == "entity"
-                                            && state.fields.iter().any(|field| {
-                                                field.name == when.field && !field.timer
-                                            })
-                                    }))
+                            && !composed_score(when)
                         {
                             push(format!("{pointer}/when"), "a conditional tag requires a score field of a composed entity State".into());
                         }
@@ -1731,6 +1735,25 @@ pub(super) fn validate(
                             push(
                                 format!("{pointer}/property"),
                                 "expected a supported boolean native entity property".into(),
+                            );
+                        }
+                    }
+                    ArchetypeBinding::Attribute { attribute, value } => {
+                        if archetype.entity.to_string() != "minecraft:zombie"
+                            || ArchetypeBinding::zombie_attribute(attribute).is_none()
+                        {
+                            push(
+                                format!("{pointer}/attribute"),
+                                "attribute bindings support MaxHealth, MovementSpeed, AttackDamage and Armor on zombies".into(),
+                            );
+                        }
+                        if !composed_score(&value.score) {
+                            push(format!("{pointer}/value/score"), "an attribute binding requires a score field of a composed entity State".into());
+                        }
+                        if !matches!(value.scale, 1.0 | 1000.0) {
+                            push(
+                                format!("{pointer}/value/scale"),
+                                "attribute scale must be 1 for number or 1000 for float".into(),
                             );
                         }
                     }

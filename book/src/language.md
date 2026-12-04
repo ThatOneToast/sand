@@ -1420,6 +1420,28 @@ Conditional tags refresh on loaded reconciliation ticks. The native flags
 Releasing the archetype removes its owned tags and restores the native defaults
 of its owned flags.
 
+Zombie archetypes can also reconcile `Attribute::MaxHealth`,
+`Attribute::MovementSpeed`, `Attribute::AttackDamage`, and
+`Attribute::Armor` from `number` or `float` fields of their State components.
+
+```rust,ignore
+entity state GuardStats { health_limit: number = 32, speed: float = 0.125 }
+
+archetype Guard {
+    entity: Entity::Zombie,
+    components: [GuardStats],
+    bindings: [
+        { attribute: Attribute::MaxHealth, value: GuardStats.health_limit },
+        { attribute: Attribute::MovementSpeed, value: GuardStats.speed },
+    ],
+}
+```
+
+The binding writes the base attribute on initialization and refreshes it on
+loaded reconciliation ticks. `MaxHealth` uses health points, where two points
+equal one heart. On release, the archetype stops applying the attribute and the
+entity retains the last applied base value.
+
 ### Retained entity references
 
 `EntityRef` stores a persistent, pack-owned entity identity in a local, State

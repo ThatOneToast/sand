@@ -200,6 +200,9 @@ fn archetype_bindings_use_canonical_native_initialization_reconciliation_and_cle
         "data modify entity @s NoGravity set value 1b",
         "data remove entity @s NoGravity",
         "tag @s remove sentinel_bound",
+        "$attribute @s minecraft:max_health base set $(value)",
+        "$attribute @s minecraft:movement_speed base set $(value)",
+        "double 0.001 run scoreboard players get @s",
     ] {
         assert!(commands.contains(expected), "{expected}");
     }
@@ -226,6 +229,22 @@ fn archetype_bindings_reject_invalid_ownership_and_fields() {
         ),
         ("sentinel_charged", "sentinel_bound", "owned by both"),
         ("native: no_gravity", "native: health", "expected glowing"),
+        (
+            "value: GuardStats.hearts",
+            "value: Memory.charged",
+            "numeric State field",
+        ),
+        (
+            "components: [GuardStats]",
+            "components: [Memory]",
+            "composed entity State",
+        ),
+        ("Entity::Zombie", "Entity::ArmorStand", "on zombies"),
+        (
+            "Attribute::MovementSpeed",
+            "Attribute::MaxHealth",
+            "owned by both",
+        ),
     ] {
         let analysis = analyze_one(&BINDINGS.replacen(old, invalid, 1));
         let diagnostics = analysis.compile().unwrap_err();

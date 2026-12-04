@@ -19,7 +19,7 @@ pub mod concrete;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
-use sand_components::ResourceLocation;
+use sand_components::{AttributeType, ResourceLocation};
 
 use crate::component::ComponentRecord;
 #[cfg(test)]
@@ -33,8 +33,8 @@ use crate::entity::kind::{KnownEntityKind, MutableLivingEntityKind, SafeEntityDa
 use crate::entity::property::{
     AttributeBinding, AttributeModifierBinding, CurrentHealthSync, EffectBinding, EntityName,
     EntityNbtBinding, EntityNbtValue, EntityTextSegment, EquipmentBinding, HealthBinding,
-    HealthResizePolicy, NativePropertyKey, NumericPropertySource, OwnershipPolicy, RefreshPolicy,
-    TagBinding, TeamBinding, validate_native_ownership,
+    HealthResizePolicy, NativeAttributeKey, NativePropertyKey, NumericPropertySource,
+    OwnershipPolicy, RefreshPolicy, TagBinding, TeamBinding, validate_native_ownership,
 };
 use crate::entity::state::{
     EntityFlag, EntityStateField, NumericStateField, StateComposition, StateFieldReference,
@@ -1205,6 +1205,13 @@ pub enum ArchetypeProperty {
     Health(HealthBinding),
     /// Attribute base binding.
     Attribute(AttributeBinding),
+    /// Base attribute driven by a validated portable State objective.
+    #[doc(hidden)]
+    PortableAttribute {
+        attribute: AttributeType,
+        objective: String,
+        scale: f64,
+    },
     /// Idempotent named attribute modifier.
     AttributeModifier(AttributeModifierBinding),
     /// Unconditional status effect.
@@ -1311,13 +1318,14 @@ impl ArchetypeDefinition {
         components: Vec<ArchetypeComponent>,
         properties: Vec<ArchetypeProperty>,
     ) -> Self {
+        let zombie = source.entity.to_string() == "minecraft:zombie";
         Self {
             id: source.id.clone(),
             version: source.version,
             entity_type: source.entity.clone(),
             kind_label: "entity",
-            living: false,
-            mutable_living: false,
+            living: zombie,
+            mutable_living: zombie,
             adoption: source
                 .adopt_every
                 .map(|ticks| Adoption::natural().every(Ticks::new(ticks))),
@@ -3780,6 +3788,21 @@ fn compile_property(
                 binding.refresh_policy().clone(),
             )
         }
+        ArchetypeProperty::PortableAttribute {
+            attribute,
+            objective,
+            scale,
+        } => {
+            let lowered =
+                lower_scored_attribute(definition, attribute, objective, *scale, index, root);
+            functions.extend(lowered.functions);
+            records.extend(lowered.records);
+            (
+                lowered.commands,
+                OwnershipPolicy::Exact,
+                RefreshPolicy::Every(Ticks::new(1)),
+            )
+        }
         ArchetypeProperty::AttributeModifier(binding) => {
             binding.validate(&id)?;
             if let NumericPropertySource::StateScore {
@@ -4116,38 +4139,54 @@ fn lower_attribute(
         }),
         NumericPropertySource::StateScore {
             objective, scale, ..
-        } => {
-            let helper = format!("{root}/property/{index}/macro");
-            let storage = format!("{}:__sand_entity", definition.id.namespace());
-            let args = format!(
-                "args.p{:012x}.{index}",
-                stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
-            );
-            Ok(NativeLowering {
-                commands: vec![
-                    format!(
-                        "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
-                        1.0 / f64::from(*scale)
-                    ),
-                    format!(
-                        "function {}:{helper} with storage {storage} {args}",
-                        definition.id.namespace()
-                    ),
-                    format!("data remove storage {storage} {args}"),
-                    format!("data remove storage {storage} args"),
-                ],
-                records: vec![ComponentRecord::function(
-                    definition.id.namespace(),
-                    &helper,
-                    vec![format!(
-                        "$attribute @s {} base set $(value)",
-                        binding.attribute().as_str()
-                    )],
-                )],
-                functions: vec![helper],
-                objectives: Vec::new(),
-            })
-        }
+        } => Ok(lower_scored_attribute(
+            definition,
+            binding.attribute(),
+            objective,
+            f64::from(*scale),
+            index,
+            root,
+        )),
+    }
+}
+
+fn lower_scored_attribute(
+    definition: &ArchetypeDefinition,
+    attribute: &AttributeType,
+    objective: &str,
+    scale: f64,
+    index: usize,
+    root: &str,
+) -> NativeLowering {
+    let helper = format!("{root}/property/{index}/macro");
+    let storage = format!("{}:__sand_entity", definition.id.namespace());
+    let args = format!(
+        "args.p{:012x}.{index}",
+        stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
+    );
+    NativeLowering {
+        commands: vec![
+            format!(
+                "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
+                1.0 / scale
+            ),
+            format!(
+                "function {}:{helper} with storage {storage} {args}",
+                definition.id.namespace()
+            ),
+            format!("data remove storage {storage} {args}"),
+            format!("data remove storage {storage} args"),
+        ],
+        records: vec![ComponentRecord::function(
+            definition.id.namespace(),
+            &helper,
+            vec![format!(
+                "$attribute @s {} base set $(value)",
+                attribute.as_str()
+            )],
+        )],
+        functions: vec![helper],
+        objectives: Vec::new(),
     }
 }
 
@@ -4566,6 +4605,10 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
                 ArchetypeProperty::Attribute(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
+                ArchetypeProperty::PortableAttribute { attribute, .. } => (
+                    NativePropertyKey::Attribute(NativeAttributeKey::new(attribute.clone())),
+                    OwnershipPolicy::Exact,
+                ),
                 ArchetypeProperty::AttributeModifier(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
@@ -4607,6 +4650,7 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
             property,
             ArchetypeProperty::Health(_)
                 | ArchetypeProperty::Attribute(_)
+                | ArchetypeProperty::PortableAttribute { .. }
                 | ArchetypeProperty::AttributeModifier(_)
                 | ArchetypeProperty::Effect(_)
                 | ArchetypeProperty::ConditionalEffect { .. }

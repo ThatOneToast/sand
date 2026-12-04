@@ -48,6 +48,28 @@
         }
       ],
       "description": "Runs as the entity after attaching its State."
+    },
+    "migrations": {
+      "description": "Upgrade steps for existing entities.",
+      "items": {
+        "$ref": "defs-Migration.schema.json"
+      },
+      "type": "array"
+    },
+    "reconcile_every": {
+      "description": "Optional interval between reconciliation passes, in ticks.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "version": {
+      "description": "Current version, initially one.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
     }
   },
   "required": [

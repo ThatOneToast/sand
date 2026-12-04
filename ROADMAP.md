@@ -290,6 +290,7 @@ This checklist tracks the requested expansion; unchecked entries are not shipped
   with whole stacks, exact amounts, component checks, and callbacks.
 - [x] Entity archetypes with canonical component attachment, spawn and adoption,
   shared State ownership, and lifecycle callbacks.
+- [x] Versioned Sand archetypes with synchronous migration callbacks and periodic component repair.
 - [ ] Broader equipment and entity data operations, motion controls, and
   advanced archetype property reconciliation.
 - [ ] Broader event triggers, filters, tracked changes and event chains.

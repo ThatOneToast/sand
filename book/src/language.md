@@ -1301,6 +1301,29 @@ entity stays in the world. Supply a positive `adopt_every` tick interval to
 automatically adopt matching loaded entities according to Sand's native
 natural-adoption policy.
 
+Use `version` and `migrations` to upgrade entities that already belong to an
+archetype. Versions start at one. Each step names a parameterless function that
+transforms State synchronously as the entity. The path must reach the current
+version. Fresh entities start at the current version.
+
+```rust,ignore
+archetype Sentinel {
+    entity: Entity::ArmorStand,
+    components: [Memory],
+    version: 2,
+    reconcile_every: 20,
+    migrations: [{ from: 1, to: 2, action: upgrade_sentinel }],
+}
+
+fn upgrade_sentinel() {
+    Memory.rank += 2;
+}
+```
+
+Versioned archetypes check loaded entities on each tick by default.
+`reconcile_every` sets the interval in ticks and also enables periodic
+component repair for version-one archetypes.
+
 ### Retained entity references
 
 `EntityRef` stores a persistent, pack-owned entity identity in a local, State

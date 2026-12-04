@@ -2234,6 +2234,61 @@ impl Cx {
             }
             None => None,
         };
+        let version = match get("version") {
+            Some(field) => {
+                self.data_int(module, file, &field.value, 1, i64::from(i32::MAX))? as u32
+            }
+            None => 1,
+        };
+        let reconcile_every = match get("reconcile_every") {
+            Some(field) => {
+                Some(self.data_int(module, file, &field.value, 1, i64::from(i32::MAX))? as u32)
+            }
+            None => None,
+        };
+        let mut migrations = Vec::new();
+        if let Some(field) = get("migrations") {
+            let DataValue::Array(steps, _) = &field.value else {
+                self.error(
+                    "archetype",
+                    file,
+                    field.value.span(),
+                    "expected a list of archetype migration steps",
+                );
+                return None;
+            };
+            for step in steps {
+                let fields = self.data_object_fields(
+                    file,
+                    step,
+                    "archetype migration",
+                    &["from", "to", "action"],
+                    &[],
+                )?;
+                let from =
+                    self.data_int(module, file, fields.get("from")?, 1, i64::from(i32::MAX))?
+                        as u32;
+                let to =
+                    self.data_int(module, file, fields.get("to")?, 2, i64::from(i32::MAX))? as u32;
+                let action = fields.get("action")?;
+                let pc::FunctionReference::Internal { id } =
+                    self.data_callback(module, file, action)?
+                else {
+                    self.error(
+                        "archetype",
+                        file,
+                        action.span(),
+                        "a migration requires a function authored in the pack",
+                    );
+                    return None;
+                };
+                migrations.push(sand::entity::Migration::new(
+                    from,
+                    to,
+                    sand::resource_ref::FunctionId::custom(id),
+                ));
+            }
+        }
         let mut callback =
             |name| get(name).and_then(|field| self.data_callback(module, file, &field.value));
         Some(pc::EntityArchetypeDefinition {
@@ -2243,6 +2298,9 @@ impl Cx {
             adopt_every,
             initialize: callback("initialize"),
             cleanup: callback("cleanup"),
+            version,
+            migrations,
+            reconcile_every,
         })
     }
 

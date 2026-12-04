@@ -109,3 +109,73 @@ fn archetype_private_objectives_cannot_alias_state_fields() {
         "{diagnostics:?}"
     );
 }
+
+const VERSIONED: &str = r#"
+#![pack(namespace = "archetype_upgrade", minecraft = "26.2")]
+entity state Memory { rank: number = 1 }
+archetype Sentinel {
+    entity: Entity::ArmorStand,
+    components: [Memory],
+    version: 3,
+    reconcile_every: 4,
+    migrations: [{ from: 1, to: 2, action: first }, { from: 2, to: 3, action: second }],
+}
+fn first() { Memory.rank += 2; }
+fn second() { Memory.rank *= 3; }
+"#;
+
+#[test]
+fn archetype_versions_export_migrations_and_reconciliation_through_the_shared_planner() {
+    let analysis = analyze_one(VERSIONED);
+    let pack = compile(&analysis);
+    for (path, callback, version) in [("1_2", "first", 2), ("2_3", "second", 3)] {
+        let suffix = format!("/migrate/{path}.mcfunction");
+        let (_, bytes) = pack
+            .resources
+            .iter()
+            .find(|(path, _)| path.ends_with(&suffix))
+            .unwrap();
+        let body = std::str::from_utf8(bytes).unwrap();
+        let mut lines = body.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            format!("function archetype_upgrade:{callback}")
+        );
+        let commit = lines.next().unwrap();
+        assert!(commit.starts_with("scoreboard players set @s "));
+        assert!(commit.ends_with(&format!(" {version}")));
+    }
+    assert!(
+        pack.resources
+            .keys()
+            .any(|path| path.ends_with("/reconcile_tick.mcfunction"))
+    );
+    let encoded = serde_json::to_vec(&analysis.program.unwrap()).unwrap();
+    let decoded = Compiler::decode(&encoded, &Default::default()).unwrap();
+    assert_eq!(
+        Compiler::compile(&decoded).unwrap().resources,
+        pack.resources
+    );
+}
+
+#[test]
+fn archetype_migration_callbacks_are_synchronous_and_versions_form_a_path() {
+    for (before, after, expected) in [
+        (
+            "Memory.rank += 2;",
+            "wait(1); Memory.rank += 2;",
+            "synchronously",
+        ),
+        ("to: 2, action: first", "to: 3, action: first", "migration"),
+    ] {
+        let diagnostics = analyze_one(&VERSIONED.replacen(before, after, 1))
+            .compile()
+            .unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.to_lowercase().contains(expected)),
+            "{diagnostics:?}"
+        );
+    }
+}

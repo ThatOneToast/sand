@@ -388,13 +388,17 @@ pub enum ReconcilePolicy {
     fields(action = "Canonical typed migration function.", from = "Version this step accepts.", to = "Version written only after the callback completes."),
 )]
 /// One contiguous ordered archetype migration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
 pub struct Migration {
     /// Version this step accepts.
     pub from: u32,
     /// Version written only after the callback completes.
     pub to: u32,
     /// Canonical typed migration function.
+    #[schemars(with = "String")]
     pub action: FunctionId,
 }
 
@@ -1297,7 +1301,7 @@ impl ArchetypeDefinition {
     ) -> Self {
         Self {
             id: source.id.clone(),
-            version: 1,
+            version: source.version,
             entity_type: source.entity.clone(),
             kind_label: "entity",
             living: false,
@@ -1305,10 +1309,19 @@ impl ArchetypeDefinition {
             adoption: source
                 .adopt_every
                 .map(|ticks| Adoption::natural().every(Ticks::new(ticks))),
-            reconcile: ReconcilePolicy::InitializeOnly,
+            reconcile: source.reconcile_every.map_or_else(
+                || {
+                    if source.version > 1 {
+                        ReconcilePolicy::WhenSchemaChanges
+                    } else {
+                        ReconcilePolicy::InitializeOnly
+                    }
+                },
+                |ticks| ReconcilePolicy::Every(Ticks::new(ticks)),
+            ),
             initialize,
             cleanup,
-            migrations: Vec::new(),
+            migrations: source.migrations.clone(),
             derivations: Vec::new(),
             transitions: Vec::new(),
             properties: Vec::new(),

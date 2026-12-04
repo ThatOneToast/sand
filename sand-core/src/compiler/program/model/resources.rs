@@ -1,5 +1,6 @@
 //! Owned portable data resources: custom items, recipes, and registry tags.
 use super::{FieldReference, FunctionReference, ScoreOperand, TextPart, Weather};
+use crate::entity::Migration;
 use sand_components::{EntityTypeId, MobCategory, ResourceLocation, SpawnCost, SpawnEntry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -834,7 +835,7 @@ impl JigsawStructure {
  minecraft = "Uses the canonical entity archetype compiler to generate initialization, ownership markers and cleanup.",
  use_when = ["Summoning or adopting entities with reusable State behavior"],
  avoid_when = ["Only adding a vanilla entity with no retained State or lifecycle callbacks"],
- fields(id = "Archetype identity.", entity = "Native entity kind.", components = "Entity State IDs in attachment order.", adopt_every = "Optional cadence for automatically adopting loaded matching entities.", initialize = "Callback after attaching State.", cleanup = "Callback before releasing State."),
+ fields(id = "Archetype identity.", entity = "Native entity kind.", components = "Entity State IDs in attachment order.", adopt_every = "Optional cadence for automatically adopting loaded matching entities.", initialize = "Callback after attaching State.", cleanup = "Callback before releasing State.", version = "Current archetype version.", migrations = "Ordered upgrade callbacks.", reconcile_every = "Optional loaded-entity reconciliation cadence."),
  example = "use sand::advanced::compiler::EntityArchetypeDefinition;",
 )]
 pub struct EntityArchetypeDefinition {
@@ -857,6 +858,26 @@ pub struct EntityArchetypeDefinition {
     /// Runs as the entity before releasing its State.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup: Option<FunctionReference>,
+    /// Current version, initially one.
+    #[serde(
+        default = "initial_archetype_version",
+        skip_serializing_if = "is_initial_archetype_version"
+    )]
+    pub version: u32,
+    /// Upgrade steps for existing entities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<Migration>,
+    /// Optional interval between reconciliation passes, in ticks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_every: Option<u32>,
+}
+
+fn initial_archetype_version() -> u32 {
+    1
+}
+
+fn is_initial_archetype_version(version: &u32) -> bool {
+    *version == initial_archetype_version()
 }
 
 /// A reusable player status with loaded-tick duration and owner callbacks.

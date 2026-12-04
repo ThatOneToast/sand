@@ -789,6 +789,29 @@ pub(super) fn validate(
                     );
                 }
             }
+            for (step, migration) in archetype.migrations.iter().enumerate() {
+                let ptr = format!("/archetypes/{index}/migrations/{step}/action");
+                let id = migration.action.to_string();
+                validator.call(
+                    &FunctionReference::Internal {
+                        id: id.parse().expect("typed function identity"),
+                    },
+                    ExecutionContext::Entity,
+                    &owner,
+                    &ptr,
+                );
+                if migration_functions
+                    .get(&id)
+                    .is_some_and(|function| !is_state_migration(&function.body))
+                {
+                    validator.errors.push(Diagnostic::error(
+                        "SAND_PROGRAM_ARCHETYPE",
+                        &owner,
+                        &ptr,
+                        "an archetype migration may only transform values synchronously without calling other functions or changing executor",
+                    ));
+                }
+            }
         }
         for (index, status) in module.status_effects.iter().enumerate() {
             for (field, callback) in [
@@ -1621,6 +1644,32 @@ pub(super) fn validate(
                 push(
                     format!("{ptr}/adopt_every"),
                     "adoption requires a positive tick cadence".into(),
+                );
+            }
+            if !(1..=i32::MAX as u32).contains(&archetype.version) {
+                push(
+                    format!("{ptr}/version"),
+                    "archetype version must fit a positive score".into(),
+                );
+            }
+            if archetype
+                .reconcile_every
+                .is_some_and(|ticks| !(1..=i32::MAX as u32).contains(&ticks))
+            {
+                push(
+                    format!("{ptr}/reconcile_every"),
+                    "reconciliation requires a positive tick cadence".into(),
+                );
+            }
+            if archetype.migrations.len() > 32
+                || archetype
+                    .migrations
+                    .iter()
+                    .any(|step| step.from == 0 || step.to > archetype.version)
+            {
+                push(
+                    format!("{ptr}/migrations"),
+                    "archetypes support up to 32 migrations with positive versions ending at the current version".into(),
                 );
             }
             let mut seen = BTreeSet::new();

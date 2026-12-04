@@ -3730,6 +3730,7 @@ impl Cx {
                 | "set_velocity"
                 | "play_sound"
                 | "spawn_particle"
+                | "add_effect"
                 | "add_experience"
         ) {
             let depth = body.temp_depth;
@@ -3802,6 +3803,27 @@ impl Cx {
                 amount: self.runtime_amount(body, bound["amount"], ops)?,
                 heal: name == "combat_heal",
             }),
+            "add_effect" => {
+                let effect = self.arg_id(body, bound["effect"], "Effect");
+                let seconds = match bound.get("seconds") {
+                    Some(arg) => Some(self.runtime_whole(body, arg, 1, 1_000_000, ops)?),
+                    None => None,
+                };
+                let level = match bound.get("level") {
+                    Some(arg) => self.arg_int(body, arg, 1, 256),
+                    None => Some(1),
+                };
+                let hide = match bound.get("hide_particles") {
+                    Some(arg) => self.arg_bool(body.file, arg),
+                    None => Some(false),
+                };
+                Some(pc::Action::Effect {
+                    effect: effect?,
+                    seconds,
+                    amplifier: (level? - 1) as u8,
+                    hide_particles: hide?,
+                })
+            }
             "give_item" => {
                 let item = self.arg_id(body, bound["item"], "Item")?;
                 let count = match bound.get("count") {
@@ -5258,27 +5280,6 @@ impl Cx {
                 }
             }
             "clear_dialog" => pc::Action::Dialog { dialog: None },
-            "add_effect" => {
-                let effect = self.arg_id(body, bound["effect"], "Effect");
-                let seconds = match bound.get("seconds") {
-                    Some(arg) => self.arg_int(body, arg, 1, 1_000_000).map(Some),
-                    None => Some(None),
-                };
-                let level = match bound.get("level") {
-                    Some(arg) => self.arg_int(body, arg, 1, 256),
-                    None => Some(1),
-                };
-                let hide = match bound.get("hide_particles") {
-                    Some(arg) => self.arg_bool(file, arg),
-                    None => Some(false),
-                };
-                pc::Action::Effect {
-                    effect: effect?,
-                    seconds: seconds?.map(|s| s as u32),
-                    amplifier: (level? - 1) as u8,
-                    hide_particles: hide?,
-                }
-            }
             "clear_effect" => {
                 let effect = match bound.get("effect") {
                     Some(arg) => Some(self.arg_id(body, arg, "Effect")?),

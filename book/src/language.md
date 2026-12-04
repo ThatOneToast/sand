@@ -2884,22 +2884,23 @@ The output path must be new; it retains the emitted pack and server logs.
 
 ## Runtime command arguments
 
-Item counts, experience points/levels, sound volume/pitch, damage amounts and
-teleport coordinates accept parameters, State values and calculations:
+Item counts, experience points/levels, sound volume/pitch, damage amounts,
+teleport coordinates and effect durations accept parameters, State values and
+calculations:
 
 ```rust,ignore
 fn reward(count: number) { give_item(Item::Bread, count); }
 fn hit(amount: float) { damage(amount); }
 fn move_to(x: float, y: float, z: float) { teleport(x, y, z); }
+fn sprint_boost(seconds: number) { add_effect(Effect::Speed, seconds = seconds); }
 ```
 
 Arguments are evaluated once, in source order. A later argument cannot change a
 value already captured by an earlier one. Runtime item counts outside `1..=6400`
 and damage amounts outside `0.01..=1000000` perform no action; invalid constants
 are compile errors. Runtime sound volumes must be nonnegative and pitch must be
-within `0..=2`; out-of-range values perform no action. Other builtin parameters,
-including effect durations, still require constants unless their hover
-documentation says otherwise.
+within `0..=2`. Runtime effect durations outside `1..=1000000` seconds perform
+no action. Omit the duration for an infinite effect.
 
 The compiler validates vanilla identifiers against the pack's selected version,
 independently of the version used to build the CLI. Completion follows that same

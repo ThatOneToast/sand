@@ -199,6 +199,13 @@ fn show_particles() {
     spawn_particle(Particle::Heart, count = invalid);
 }
 
+fn apply_effects() {
+    let duration = 12;
+    add_effect(Effect::Speed, seconds = duration, level = 2, hide_particles = true);
+    let invalid = 0;
+    add_effect(Effect::Slowness, seconds = invalid);
+}
+
 fn show_notice() {
     show_dialog(Welcome);
     clear_dialog();

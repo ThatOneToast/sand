@@ -3811,13 +3811,22 @@ impl Validator<'_, '_> {
                         "a status effect on the executing player",
                     );
                     self.resource(effect, owner, &format!("{ptr}/action/effect"), "effect");
-                    if seconds.is_some_and(|s| s == 0 || s > 1_000_000) {
-                        self.errors.push(Diagnostic::error(
-                            "SAND_PROGRAM_RANGE",
-                            owner,
-                            &format!("{ptr}/action/seconds"),
-                            "effect duration must be 1..=1000000 seconds; omit it for infinite",
-                        ));
+                    let seconds_path = format!("{ptr}/action/seconds");
+                    match seconds {
+                        Some(ScoreOperand::Value(seconds))
+                            if !(1..=1_000_000).contains(seconds) =>
+                        {
+                            self.errors.push(Diagnostic::error(
+                                "SAND_PROGRAM_RANGE",
+                                owner,
+                                &seconds_path,
+                                "effect duration must be 1..=1000000 seconds; omit it for infinite",
+                            ));
+                        }
+                        Some(ScoreOperand::Field(score)) => {
+                            self.score(score, context, owner, &seconds_path);
+                        }
+                        _ => {}
                     }
                 }
                 Action::ClearEffect { effect } => {

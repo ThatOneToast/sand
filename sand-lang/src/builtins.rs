@@ -1530,7 +1530,7 @@ pub const BUILTINS: &[Builtin] = &[
                 "seconds",
                 ParamKind::Int,
                 false,
-                "Duration; omit for infinite.",
+                "Constant or runtime duration; omit for infinite.",
             ),
             p("level", ParamKind::Int, false, "Effect level, 1 to 256."),
             p(

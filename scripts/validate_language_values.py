@@ -69,6 +69,18 @@ class ValuesHarness(WorldGameplayHarness):
                 self.send(f"execute store result score #xp numeric_probe run experience query {name} points")
                 self.check(f"{name}_EXPERIENCE", f"if score #xp numeric_probe matches {expected}")
             self.send("execute as NumericA at @s positioned 10.25 70 20.5 run function runtime_values:show_particles")
+            self.send("execute as NumericA run function runtime_values:apply_effects")
+            self.send(
+                'execute store result score #effect_ticks numeric_probe run data get entity '
+                'NumericA active_effects[{id:"minecraft:speed"}].duration'
+            )
+            self.check("RUNTIME_EFFECT_DURATION", "if score #effect_ticks numeric_probe matches 220..240")
+            self.check(
+                "INVALID_EFFECT_DURATION",
+                'unless data entity NumericA active_effects[{id:"minecraft:slowness"}]',
+            )
+            self.check("RUNTIME_EFFECT_ISOLATION", "unless data entity NumericB active_effects")
+            self.send("effect clear NumericA minecraft:speed")
             self.send("execute as NumericA run function runtime_values:show_notice")
             self.send("execute as NumericA run function runtime_values:show_localized")
             self.check(

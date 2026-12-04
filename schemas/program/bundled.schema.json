@@ -525,7 +525,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Apply a status effect to the executing player.",
+          "description": "Apply a status effect to the executing player. Runtime durations\noutside 1..=1000000 seconds skip the command.",
           "properties": {
             "amplifier": {
               "default": 0,
@@ -546,11 +546,13 @@
               "type": "string"
             },
             "seconds": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ScoreOperand"
+                },
+                {
+                  "type": "null"
+                }
               ]
             }
           },

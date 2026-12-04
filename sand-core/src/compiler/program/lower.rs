@@ -3454,18 +3454,34 @@ impl Lower<'_> {
                     seconds,
                     amplifier,
                     hide_particles,
-                } => vec![Cmd::Effect(
-                    sand_commands::EffectCommand::give_raw(
-                        sand_commands::Selector::self_(),
-                        effect.clone(),
-                    )
-                    .duration(match seconds {
-                        Some(seconds) => sand_commands::EffectDuration::Seconds(*seconds),
-                        None => sand_commands::EffectDuration::Infinite,
-                    })
-                    .amplifier(*amplifier)
-                    .particles(!hide_particles),
-                )],
+                } => match seconds {
+                    Some(seconds @ ScoreOperand::Field(_)) => self.numeric_command(
+                        (owner, &path, module, &ptr),
+                        "effect",
+                        format!("effect give @s {effect} $(seconds) {amplifier} {hide_particles}"),
+                        &[NumericArgument {
+                            name: "seconds",
+                            value: &whole_amount(seconds),
+                            integer: true,
+                            bounds: Some((1.0, 1_000_000.0)),
+                        }],
+                        &[],
+                    )?,
+                    _ => vec![Cmd::Effect(
+                        sand_commands::EffectCommand::give_raw(
+                            sand_commands::Selector::self_(),
+                            effect.clone(),
+                        )
+                        .duration(match seconds {
+                            Some(ScoreOperand::Value(seconds)) => {
+                                sand_commands::EffectDuration::Seconds(*seconds as u32)
+                            }
+                            _ => sand_commands::EffectDuration::Infinite,
+                        })
+                        .amplifier(*amplifier)
+                        .particles(!hide_particles),
+                    )],
+                },
                 Action::ClearEffect { effect } => vec![Cmd::Raw(match effect {
                     Some(effect) => format!("effect clear @s {effect}"),
                     None => "effect clear @s".to_owned(),

@@ -172,6 +172,12 @@ pub enum DefKind {
     ConfiguredFeature,
     /// `placed_feature Name { ... }`.
     PlacedFeature,
+    /// `noise Name { ... }`.
+    Noise,
+    /// `density_function Name { ... }`.
+    DensityFunction,
+    /// `terrain Name { ... }`.
+    Terrain,
     /// `inventory_transfer Name { ... }`.
     InventoryTransfer,
     /// `checkpoint Name { ... }`.
@@ -241,6 +247,9 @@ impl DefKind {
             DefKind::OreFeature => "ore feature",
             DefKind::ConfiguredFeature => "configured feature",
             DefKind::PlacedFeature => "placed feature",
+            DefKind::Noise => "noise",
+            DefKind::DensityFunction => "density function",
+            DefKind::Terrain => "terrain",
             DefKind::InventoryTransfer => "inventory transfer",
             DefKind::Checkpoint => "checkpoint",
             DefKind::Encounter => "encounter",
@@ -1240,6 +1249,9 @@ impl Cx {
                     crate::ast::DataKind::OreFeature => DefKind::OreFeature,
                     crate::ast::DataKind::ConfiguredFeature => DefKind::ConfiguredFeature,
                     crate::ast::DataKind::PlacedFeature => DefKind::PlacedFeature,
+                    crate::ast::DataKind::Noise => DefKind::Noise,
+                    crate::ast::DataKind::DensityFunction => DefKind::DensityFunction,
+                    crate::ast::DataKind::Terrain => DefKind::Terrain,
                     crate::ast::DataKind::InventoryTransfer => DefKind::InventoryTransfer,
                     crate::ast::DataKind::Checkpoint => DefKind::Checkpoint,
                     crate::ast::DataKind::Encounter => DefKind::Encounter,
@@ -3326,6 +3338,9 @@ impl Cx {
             ore_features: Vec::new(),
             configured_features: Vec::new(),
             placed_features: Vec::new(),
+            noises: Vec::new(),
+            density_functions: Vec::new(),
+            noise_terrains: Vec::new(),
             jigsaw_structures: Vec::new(),
             template_pools: Vec::new(),
             inventory_transfers: Vec::new(),

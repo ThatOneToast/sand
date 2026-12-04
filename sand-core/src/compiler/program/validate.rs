@@ -82,6 +82,9 @@ pub(super) fn validate(
                 .checked_add(module.functions.len())?
                 .checked_add(module.tags.len())?
                 .checked_add(module.flows.len())?
+                .checked_add(module.noises.len())?
+                .checked_add(module.density_functions.len())?
+                .checked_add(module.noise_terrains.len())?
                 .checked_add(
                     module
                         .flows
@@ -927,6 +930,7 @@ pub(super) fn validate(
         .iter()
         .flat_map(|m| m.items.iter().map(|i| i.id.to_string()))
         .collect();
+    validate_density_resources(program, &mut errors);
     let mut resource_ids = BTreeSet::new();
     for module in &program.modules {
         let owner = module.id.to_string();
@@ -1850,9 +1854,35 @@ pub(super) fn validate(
             let id = feature.resource_location();
             let ptr = format!("/{kind}/{index}");
             if !resource_ids.insert(format!("{kind} {id}")) {
-                push(format!("{ptr}/id"), format!("duplicate feature `{id}`"));
+                push(format!("{ptr}/id"), format!("duplicate resource `{id}`"));
             }
             if let Err(error) = feature.validate() {
+                push(ptr, error.to_string());
+            }
+        }
+        for (index, terrain) in module.noise_terrains.iter().enumerate() {
+            use sand_components::component::DatapackComponent;
+            let ptr = format!("/noise_terrains/{index}");
+            if !resource_ids.insert(format!("noise_terrains {}", terrain.id)) {
+                push(
+                    format!("{ptr}/id"),
+                    format!("duplicate terrain `{}`", terrain.id),
+                );
+            }
+            for (field, state) in [
+                ("block", Some(&terrain.block)),
+                ("fluid", terrain.fluid.as_ref()),
+            ] {
+                if let Some(state) = state
+                    && !block_id(&state.block().to_string())
+                {
+                    push(
+                        format!("{ptr}/{field}"),
+                        format!("unknown block `{}`", state.block()),
+                    );
+                }
+            }
+            if let Err(error) = terrain.component().validate() {
                 push(ptr, error.to_string());
             }
         }
@@ -1980,7 +2010,14 @@ pub(super) fn validate(
                 }
                 DimensionDefinition::Noise(dimension) => {
                     let settings = dimension.noise_settings.to_string();
-                    if !available(&settings, "minecraft:worldgen/noise_settings") {
+                    if !available(&settings, "minecraft:worldgen/noise_settings")
+                        && !program.modules.iter().any(|module| {
+                            module
+                                .noise_terrains
+                                .iter()
+                                .any(|terrain| terrain.id.to_string() == settings)
+                        })
+                    {
                         push(
                             format!("{ptr}/noise_settings"),
                             format!("unknown noise settings `{settings}`"),
@@ -2300,6 +2337,133 @@ pub(super) fn validate(
         Ok(target.expect("validated target"))
     } else {
         Err(errors)
+    }
+}
+
+fn validate_density_resources(program: &Program, errors: &mut Vec<Diagnostic>) {
+    use sand_components::{DensityFunctionExpr as Expr, component::DatapackComponent};
+
+    let mut densities = BTreeMap::new();
+    let mut noises = BTreeSet::new();
+    for module in &program.modules {
+        for (index, density) in module.density_functions.iter().enumerate() {
+            densities.insert(
+                density.resource_location().to_string(),
+                (&module.id, index, density.expression()),
+            );
+        }
+        for noise in &module.noises {
+            noises.insert(noise.resource_location().to_string());
+        }
+    }
+
+    let mut dependents = BTreeMap::<String, Vec<String>>::new();
+    let mut remaining = BTreeMap::new();
+    let mut report = |owner: &ResourceLocation, pointer: &str, message: String| {
+        errors.push(Diagnostic::error(
+            "SAND_PROGRAM_RESOURCE",
+            &owner.to_string(),
+            pointer,
+            message,
+        ));
+    };
+    let mut check_expr = |owner: &ResourceLocation, pointer: &str, expr: &Expr| {
+        let mut dependencies = BTreeSet::new();
+        let mut pending = vec![expr];
+        while let Some(expr) = pending.pop() {
+            let (id, registry, declared) = match expr {
+                Expr::Reference(id) => {
+                    let id = id.to_string();
+                    let declared = densities.contains_key(&id);
+                    if declared {
+                        dependencies.insert(id.clone());
+                    }
+                    (id, "minecraft:worldgen/density_function", declared)
+                }
+                Expr::Noise { noise, .. } => {
+                    let id = noise.to_string();
+                    let declared = noises.contains(&id);
+                    (id, "minecraft:worldgen/noise", declared)
+                }
+                Expr::Unary { argument, .. }
+                | Expr::Clamp {
+                    input: argument, ..
+                } => {
+                    pending.push(argument);
+                    continue;
+                }
+                Expr::Binary {
+                    argument1,
+                    argument2,
+                    ..
+                } => {
+                    pending.extend([argument1.as_ref(), argument2.as_ref()]);
+                    continue;
+                }
+                _ => continue,
+            };
+            if !declared
+                && id.starts_with("minecraft:")
+                && sand_version::registry::contains(&program.target.minecraft, registry, &id)
+                    == Some(false)
+            {
+                report(
+                    owner,
+                    pointer,
+                    format!("unknown density resource reference `{id}`"),
+                );
+            }
+        }
+        dependencies
+    };
+
+    for (id, (owner, index, expression)) in &densities {
+        let dependencies = check_expr(
+            owner,
+            &format!("/density_functions/{index}/expr"),
+            expression,
+        );
+        remaining.insert(id.clone(), dependencies.len());
+        for parent in dependencies {
+            dependents.entry(parent).or_default().push(id.clone());
+        }
+    }
+    for module in &program.modules {
+        for (index, terrain) in module.noise_terrains.iter().enumerate() {
+            for (channel, expression) in &terrain.router {
+                check_expr(
+                    &module.id,
+                    &format!("/noise_terrains/{index}/router/{channel}"),
+                    expression,
+                );
+            }
+        }
+    }
+    let mut ready: Vec<_> = remaining
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    while let Some(id) = ready.pop() {
+        if let Some(children) = dependents.remove(&id) {
+            for child in children {
+                let count = remaining.get_mut(&child).expect("known density resource");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    for (id, count) in remaining {
+        if count > 0 {
+            let (owner, index, _) = densities[&id];
+            report(
+                owner,
+                &format!("/density_functions/{index}/expr"),
+                format!("density function `{id}` depends on a cycle"),
+            );
+        }
     }
 }
 

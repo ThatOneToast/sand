@@ -23,7 +23,14 @@ use crate::validation;
 
 const KIND: &str = "worldgen/noise";
 
-const TYPED_FIELDS: &[&str] = &["firstOctave", "amplitudes"];
+const TYPED_FIELDS: &[&str] = &[
+    "firstOctave",
+    "amplitudes",
+    "base_octave",
+    "octave_count",
+    "amplitude_modifiers",
+    "normalize",
+];
 
 /// Vanilla's `PerlinNoise` rejects octave sets outside this range, so the
 /// builder refuses to emit a file the game would reject at world load.
@@ -59,8 +66,10 @@ const MAX_AMPLITUDES: usize = 32;
 /// assert_eq!(noise.component_dir(), "worldgen/noise");
 /// assert_eq!(noise.to_json()["firstOctave"], -7);
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Noise {
+    #[schemars(with = "String")]
     location: ResourceLocation,
     first_octave: i32,
     amplitudes: Vec<f64>,
@@ -292,6 +301,32 @@ impl DatapackComponent for Noise {
             map.insert(key.clone(), value.as_value().clone());
         }
         Value::Object(map)
+    }
+
+    fn try_content_for(
+        &self,
+        caps: Option<&sand_version::VersionCaps>,
+    ) -> SandResult<crate::component::ComponentContent> {
+        if !caps.is_some_and(|caps| caps.is_at_least(26, 3, 0)) {
+            return self.try_content();
+        }
+        self.validate()?;
+        let mut map = self
+            .raw_fields
+            .iter()
+            .map(|(key, value)| (key.clone(), value.as_value().clone()))
+            .collect::<Map<_, _>>();
+        map.insert("base_octave".into(), self.first_octave.into());
+        map.insert(
+            "octave_count".into(),
+            serde_json::json!(self.amplitudes.len()),
+        );
+        map.insert(
+            "amplitude_modifiers".into(),
+            serde_json::json!(self.amplitudes),
+        );
+        map.insert("normalize".into(), "legacy".into());
+        Ok(crate::component::ComponentContent::Json(Value::Object(map)))
     }
 
     fn component_dir(&self) -> &'static str {

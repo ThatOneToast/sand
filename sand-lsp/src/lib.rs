@@ -662,6 +662,9 @@ fn document_symbol(analysis: &Analysis, file: FileId, symbol: ide::Symbol) -> ls
         | D::OreFeature
         | D::ConfiguredFeature
         | D::PlacedFeature
+        | D::Noise
+        | D::DensityFunction
+        | D::Terrain
         | D::StructureSet
         | D::JigsawStructure
         | D::TemplatePool

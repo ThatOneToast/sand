@@ -4,12 +4,15 @@
 //! so users can supply the exact structure required, while providing typed
 //! helpers for the most commonly adjusted top-level fields.
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-use crate::component::DatapackComponent;
+use crate::component::{ComponentContent, DatapackComponent};
 use crate::error::Result as SandResult;
 use crate::resource_location::ResourceLocation;
 use crate::validation;
+use crate::worldgen::DensityFunctionExpr;
+use crate::{BlockId, BlockState};
 
 const KIND: &str = "worldgen/noise_settings";
 
@@ -46,6 +49,79 @@ pub struct NoiseSettings {
     spawn_target: Option<Value>,
     /// Surface rules (raw JSON).
     surface_rule: Option<Value>,
+    terrain: Option<TerrainShape>,
+}
+
+struct TerrainShape {
+    min_y: i32,
+    height: i32,
+    block: BlockState,
+    fluid: BlockState,
+    router: BTreeMap<String, DensityFunctionExpr>,
+}
+
+const ROUTER_CHANNELS: &[&str] = &[
+    "final_density",
+    "surface_level",
+    "continents",
+    "depth",
+    "erosion",
+    "ridges",
+    "temperature",
+    "vegetation",
+];
+
+const LEGACY_ROUTER_CHANNELS: &[&str] = &[
+    "barrier",
+    "fluid_level_floodedness",
+    "fluid_level_spread",
+    "lava",
+    "vein_gap",
+    "vein_ridged",
+    "vein_toggle",
+];
+
+impl TerrainShape {
+    fn to_json(&self, settings: &NoiseSettings, modern: bool) -> Value {
+        let block = self.block.to_feature_json(modern);
+        let rule = json!({"type": "minecraft:block", "result_state": block});
+        let mut router = serde_json::Map::new();
+        for &name in ROUTER_CHANNELS {
+            let key = match (name, modern) {
+                ("surface_level", true) => "chunk_surface_level",
+                ("surface_level", false) => "preliminary_surface_level",
+                _ => name,
+            };
+            let expression = self
+                .router
+                .get(name)
+                .map_or_else(|| json!(0.0), |expr| expr.to_json_for(modern));
+            router.insert(key.into(), expression);
+        }
+        let mut value = json!({
+            "default_block": block,
+            "default_fluid": self.fluid.to_feature_json(modern),
+            "noise": {"min_y": self.min_y, "height": self.height},
+            "sea_level": settings.sea_level,
+            "legacy_random_source": settings.legacy_random_source,
+            "disable_mob_generation": settings.disable_mob_generation,
+            "spawn_target": [],
+        });
+        if modern {
+            value["material_rule"] = rule;
+        } else {
+            for &name in LEGACY_ROUTER_CHANNELS {
+                router.insert(name.into(), json!(0.0));
+            }
+            value["noise"]["size_horizontal"] = json!(1);
+            value["noise"]["size_vertical"] = json!(2);
+            value["aquifers_enabled"] = json!(false);
+            value["ore_veins_enabled"] = json!(false);
+            value["surface_rule"] = rule;
+        }
+        value["noise_router"] = Value::Object(router);
+        value
+    }
 }
 
 impl NoiseSettings {
@@ -63,7 +139,30 @@ impl NoiseSettings {
             noise_router: None,
             spawn_target: None,
             surface_rule: None,
+            terrain: None,
         }
+    }
+
+    /// Constructs typed density terrain with an optional sea fluid.
+    #[doc(hidden)]
+    pub fn density_terrain(
+        location: ResourceLocation,
+        min_y: i32,
+        height: i32,
+        block: BlockState,
+        fluid: Option<BlockState>,
+        sea_level: i32,
+        router: BTreeMap<String, DensityFunctionExpr>,
+    ) -> Self {
+        let mut settings = Self::new(location).sea_level(sea_level);
+        settings.terrain = Some(TerrainShape {
+            min_y,
+            height,
+            block,
+            fluid: fluid.unwrap_or_else(|| BlockState::new(BlockId::minecraft("air").unwrap())),
+            router,
+        });
+        settings
     }
 
     /// Sets the sea level in blocks.
@@ -133,6 +232,9 @@ impl DatapackComponent for NoiseSettings {
     }
 
     fn to_json(&self) -> Value {
+        if let Some(terrain) = &self.terrain {
+            return terrain.to_json(self, false);
+        }
         let mut map = serde_json::Map::new();
         map.insert(
             "sea_level".to_string(),
@@ -180,6 +282,48 @@ impl DatapackComponent for NoiseSettings {
                 ),
             ));
         }
+        if let Some(terrain) = &self.terrain {
+            terrain
+                .block
+                .validate(&self.location, KIND, "default_block")?;
+            terrain
+                .fluid
+                .validate(&self.location, KIND, "default_fluid")?;
+            if terrain.min_y < MIN_SEA_LEVEL
+                || terrain.height < 16
+                || terrain.min_y % 16 != 0
+                || terrain.height % 16 != 0
+                || i64::from(terrain.min_y) + i64::from(terrain.height)
+                    > i64::from(MAX_SEA_LEVEL) + 1
+            {
+                return Err(validation::error(
+                    &self.location,
+                    KIND,
+                    "noise",
+                    "min_y and height must be multiples of 16 defining a range within -2032..2032",
+                ));
+            }
+            if !terrain.router.contains_key("final_density") {
+                return Err(validation::error(
+                    &self.location,
+                    KIND,
+                    "noise_router",
+                    "final_density is required",
+                ));
+            }
+            for (name, expr) in &terrain.router {
+                if !ROUTER_CHANNELS.contains(&name.as_str()) {
+                    return Err(validation::error(
+                        &self.location,
+                        KIND,
+                        "noise_router",
+                        &format!("unknown router channel `{name}`"),
+                    ));
+                }
+                expr.validate_at(&self.location, name)?;
+            }
+            return Ok(());
+        }
         validation::require_json_object(
             &self.location,
             KIND,
@@ -202,6 +346,18 @@ impl DatapackComponent for NoiseSettings {
             validation::require_json_object(&self.location, KIND, "surface_rule", v)?;
         }
         Ok(())
+    }
+
+    fn try_content_for(
+        &self,
+        caps: Option<&sand_version::VersionCaps>,
+    ) -> SandResult<ComponentContent> {
+        self.validate()?;
+        let modern = caps.is_some_and(|caps| caps.is_at_least(26, 3, 0));
+        Ok(ComponentContent::Json(match &self.terrain {
+            Some(terrain) => terrain.to_json(self, modern),
+            None => self.to_json(),
+        }))
     }
 
     fn component_dir(&self) -> &'static str {

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`).\n\n# Context\nA noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`). This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::Noise;\n```\nA noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`).\n\n```\nuse sand_components::{DatapackComponent, Noise, ResourceLocation};\n\nlet noise = Noise::new(\n    ResourceLocation::new(\"example\", \"ridges\").unwrap(),\n    -7,\n    [1.0, 2.0, 1.0],\n);\nnoise.validate().unwrap();\nassert_eq!(noise.component_dir(), \"worldgen/noise\");\nassert_eq!(noise.to_json()[\"firstOctave\"], -7);\n```",
+  "properties": {
+    "amplitudes": {
+      "items": {
+        "format": "double",
+        "type": "number"
+      },
+      "type": "array"
+    },
+    "first_octave": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "location": {
+      "type": "string"
+    },
+    "raw_fields": {
+      "additionalProperties": {
+        "$ref": "defs-RawJson.schema.json"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "location",
+    "first_octave",
+    "amplitudes",
+    "raw_fields"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Terrain settings shared by one or more noise dimensions.",
+  "properties": {
+    "block": {
+      "$ref": "defs-BlockState.schema.json",
+      "description": "Material where final density is positive."
+    },
+    "fluid": {
+      "anyOf": [
+        {
+          "$ref": "defs-BlockState.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Material used below sea level in empty terrain. Defaults to air."
+    },
+    "height": {
+      "description": "Height of the generated volume, aligned to 16 blocks.",
+      "format": "int32",
+      "type": "integer"
+    },
+    "id": {
+      "description": "Native noise settings identity.",
+      "type": "string"
+    },
+    "min_y": {
+      "description": "Bottom Y coordinate, aligned to 16 blocks.",
+      "format": "int32",
+      "type": "integer"
+    },
+    "router": {
+      "additionalProperties": {
+        "$ref": "defs-DensityFunctionExpr.schema.json"
+      },
+      "description": "Density and climate inputs. The `final_density` channel is required.",
+      "type": "object"
+    },
+    "sea_level": {
+      "description": "Exclusive Y coordinate of the fluid surface.",
+      "format": "int32",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "min_y",
+    "height",
+    "block",
+    "sea_level",
+    "router"
+  ],
+  "type": "object"
+}

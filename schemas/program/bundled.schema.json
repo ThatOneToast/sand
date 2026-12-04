@@ -3760,6 +3760,304 @@
       ],
       "type": "string"
     },
+    "DensityFunction": {
+      "additionalProperties": false,
+      "description": "A density-function definition (`data/<namespace>/worldgen/density_function/<id>.json`).\n\n# Context\nA density-function definition (`data/<namespace>/worldgen/density_function/<id>.json`). This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunction;\n```\nA density-function definition\n(`data/<namespace>/worldgen/density_function/<id>.json`).\n\n```\nuse sand_components::{\n    DatapackComponent, DensityFunction, DensityFunctionExpr, ResourceLocation,\n};\n\nlet df = DensityFunction::new(\n    ResourceLocation::new(\"example\", \"flat\").unwrap(),\n    DensityFunctionExpr::constant(0.5),\n);\ndf.validate().unwrap();\nassert_eq!(df.component_dir(), \"worldgen/density_function\");\nassert_eq!(df.to_json(), serde_json::json!(0.5));\n```",
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/DensityFunctionExpr"
+        },
+        "location": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "expr"
+      ],
+      "type": "object"
+    },
+    "DensityFunctionBinaryOp": {
+      "description": "A two-argument density-function combinator.\n\n# Context\nA two-argument density-function combinator. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunctionBinaryOp;\n```\nA two-argument density-function combinator.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "`minecraft:add`\n`minecraft:add`",
+          "type": "string"
+        },
+        {
+          "const": "mul",
+          "description": "`minecraft:mul`\n`minecraft:mul`",
+          "type": "string"
+        },
+        {
+          "const": "min",
+          "description": "`minecraft:min`\n`minecraft:min`",
+          "type": "string"
+        },
+        {
+          "const": "max",
+          "description": "`minecraft:max`\n`minecraft:max`",
+          "type": "string"
+        }
+      ]
+    },
+    "DensityFunctionExpr": {
+      "description": "A density-function expression. Construct values through the named helpers rather than the variants directly; they keep boxing and the raw escape hatch visible at call sites.\n\n# Context\nA density-function expression. Construct values through the named helpers rather than the variants directly; they keep boxing and the raw escape hatch visible at call sites. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunctionExpr;\n```\nA density-function expression.\n\nConstruct values through the named helpers rather than the variants\ndirectly; they keep boxing and the raw escape hatch visible at call sites.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A bare constant value, serialized as a JSON number.\nA bare constant value, serialized as a JSON number.",
+          "properties": {
+            "constant": {
+              "description": "A bare constant value, serialized as a JSON number.\nA bare constant value, serialized as a JSON number.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "constant"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A reference to another density-function file, serialized as a string.\nA reference to another density-function file, serialized as a string.",
+          "properties": {
+            "reference": {
+              "description": "A reference to another density-function file, serialized as a string.\nA reference to another density-function file, serialized as a string.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reference"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.\n`minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.",
+          "properties": {
+            "noise": {
+              "additionalProperties": false,
+              "properties": {
+                "noise": {
+                  "description": "`noise` provides the noise identifier when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.\n`noise` provides the noise identifier when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.",
+                  "type": "string"
+                },
+                "xz_scale": {
+                  "description": "`xz_scale` provides the xz scale when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.\n`xz_scale` provides the xz scale when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "y_scale": {
+                  "description": "`y_scale` provides the y scale when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.\n`y_scale` provides the y scale when `minecraft:noise` \u2014 samples a `worldgen/noise` parameter file.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "noise",
+                "xz_scale",
+                "y_scale"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "noise"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A single-argument transform.\nA single-argument transform.",
+          "properties": {
+            "unary": {
+              "additionalProperties": false,
+              "properties": {
+                "argument": {
+                  "$ref": "#/$defs/DensityFunctionExpr",
+                  "description": "`argument` provides the argument when a single-argument transform.\n`argument` provides the argument when a single-argument transform."
+                },
+                "op": {
+                  "$ref": "#/$defs/DensityFunctionUnaryOp",
+                  "description": "`op` provides the op when a single-argument transform.\n`op` provides the op when a single-argument transform."
+                }
+              },
+              "required": [
+                "op",
+                "argument"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "unary"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A two-argument combinator.\nA two-argument combinator.",
+          "properties": {
+            "binary": {
+              "additionalProperties": false,
+              "properties": {
+                "argument1": {
+                  "$ref": "#/$defs/DensityFunctionExpr",
+                  "description": "`argument1` provides the argument1 when a two-argument combinator.\n`argument1` provides the argument1 when a two-argument combinator."
+                },
+                "argument2": {
+                  "$ref": "#/$defs/DensityFunctionExpr",
+                  "description": "`argument2` provides the argument2 when a two-argument combinator.\n`argument2` provides the argument2 when a two-argument combinator."
+                },
+                "op": {
+                  "$ref": "#/$defs/DensityFunctionBinaryOp",
+                  "description": "`op` provides the op when a two-argument combinator.\n`op` provides the op when a two-argument combinator."
+                }
+              },
+              "required": [
+                "op",
+                "argument1",
+                "argument2"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "binary"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`minecraft:clamp`\n`minecraft:clamp`",
+          "properties": {
+            "clamp": {
+              "additionalProperties": false,
+              "properties": {
+                "input": {
+                  "$ref": "#/$defs/DensityFunctionExpr",
+                  "description": "`input` provides the input when `minecraft:clamp`.\n`input` provides the input when `minecraft:clamp`."
+                },
+                "max": {
+                  "description": "`max` provides the maximum value when `minecraft:clamp`.\n`max` provides the maximum value when `minecraft:clamp`.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "min": {
+                  "description": "`min` provides the minimum value when `minecraft:clamp`.\n`min` provides the minimum value when `minecraft:clamp`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "input",
+                "min",
+                "max"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "clamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`minecraft:y_clamped_gradient`\n`minecraft:y_clamped_gradient`",
+          "properties": {
+            "y_clamped_gradient": {
+              "additionalProperties": false,
+              "properties": {
+                "from_value": {
+                  "description": "`from_value` provides the from value when `minecraft:y_clamped_gradient`.\n`from_value` provides the from value when `minecraft:y_clamped_gradient`.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "from_y": {
+                  "description": "`from_y` provides the from y when `minecraft:y_clamped_gradient`.\n`from_y` provides the from y when `minecraft:y_clamped_gradient`.",
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "to_value": {
+                  "description": "`to_value` provides the to value when `minecraft:y_clamped_gradient`.\n`to_value` provides the to value when `minecraft:y_clamped_gradient`.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "to_y": {
+                  "description": "`to_y` provides the to y when `minecraft:y_clamped_gradient`.\n`to_y` provides the to y when `minecraft:y_clamped_gradient`.",
+                  "format": "int32",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "from_y",
+                "to_y",
+                "from_value",
+                "to_value"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "y_clamped_gradient"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An explicit raw escape hatch for modded or version-specific shapes that\nthe typed variants do not model.\nAn explicit raw escape hatch for modded or version-specific shapes that the typed variants do not model.",
+          "properties": {
+            "raw": {
+              "$ref": "#/$defs/RawJson",
+              "description": "An explicit raw escape hatch for modded or version-specific shapes that the typed variants do not model.\nAn explicit raw escape hatch for modded or version-specific shapes that the typed variants do not model."
+            }
+          },
+          "required": [
+            "raw"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DensityFunctionUnaryOp": {
+      "description": "A single-argument density-function transform.\n\n# Context\nA single-argument density-function transform. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunctionUnaryOp;\n```\nA single-argument density-function transform.",
+      "oneOf": [
+        {
+          "const": "abs",
+          "description": "`minecraft:abs`\n`minecraft:abs`",
+          "type": "string"
+        },
+        {
+          "const": "square",
+          "description": "`minecraft:square`\n`minecraft:square`",
+          "type": "string"
+        },
+        {
+          "const": "cube",
+          "description": "`minecraft:cube`\n`minecraft:cube`",
+          "type": "string"
+        },
+        {
+          "const": "half_negative",
+          "description": "`minecraft:half_negative`\n`minecraft:half_negative`",
+          "type": "string"
+        },
+        {
+          "const": "quarter_negative",
+          "description": "`minecraft:quarter_negative`\n`minecraft:quarter_negative`",
+          "type": "string"
+        },
+        {
+          "const": "squeeze",
+          "description": "`minecraft:squeeze`\n`minecraft:squeeze`",
+          "type": "string"
+        }
+      ]
+    },
     "DimensionDefinition": {
       "anyOf": [
         {
@@ -5738,6 +6036,13 @@
           },
           "type": "array"
         },
+        "density_functions": {
+          "description": "Reusable density expressions for terrain generation.",
+          "items": {
+            "$ref": "#/$defs/DensityFunction"
+          },
+          "type": "array"
+        },
         "dialogs": {
           "description": "Native notice dialogs declared by this module.",
           "items": {
@@ -5844,6 +6149,20 @@
           "description": "Native menus with bounded sessions and ordered choices.",
           "items": {
             "$ref": "#/$defs/MenuDefinition"
+          },
+          "type": "array"
+        },
+        "noise_terrains": {
+          "description": "Native terrain settings for noise dimensions.",
+          "items": {
+            "$ref": "#/$defs/NoiseTerrain"
+          },
+          "type": "array"
+        },
+        "noises": {
+          "description": "Native noise parameters sampled by density functions.",
+          "items": {
+            "$ref": "#/$defs/Noise"
           },
           "type": "array"
         },
@@ -6275,6 +6594,39 @@
         }
       ]
     },
+    "Noise": {
+      "additionalProperties": false,
+      "description": "A noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`).\n\n# Context\nA noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`). This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::Noise;\n```\nA noise-parameter definition (`data/<namespace>/worldgen/noise/<id>.json`).\n\n```\nuse sand_components::{DatapackComponent, Noise, ResourceLocation};\n\nlet noise = Noise::new(\n    ResourceLocation::new(\"example\", \"ridges\").unwrap(),\n    -7,\n    [1.0, 2.0, 1.0],\n);\nnoise.validate().unwrap();\nassert_eq!(noise.component_dir(), \"worldgen/noise\");\nassert_eq!(noise.to_json()[\"firstOctave\"], -7);\n```",
+      "properties": {
+        "amplitudes": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "first_octave": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "location": {
+          "type": "string"
+        },
+        "raw_fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RawJson"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "location",
+        "first_octave",
+        "amplitudes",
+        "raw_fields"
+      ],
+      "type": "object"
+    },
     "NoiseDimension": {
       "additionalProperties": false,
       "description": "A native noise dimension with a typed biome source.",
@@ -6301,6 +6653,62 @@
         "dimension_type",
         "noise_settings",
         "biome_source"
+      ],
+      "type": "object"
+    },
+    "NoiseTerrain": {
+      "additionalProperties": false,
+      "description": "Terrain settings shared by one or more noise dimensions.",
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/BlockState",
+          "description": "Material where final density is positive."
+        },
+        "fluid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Material used below sea level in empty terrain. Defaults to air."
+        },
+        "height": {
+          "description": "Height of the generated volume, aligned to 16 blocks.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "id": {
+          "description": "Native noise settings identity.",
+          "type": "string"
+        },
+        "min_y": {
+          "description": "Bottom Y coordinate, aligned to 16 blocks.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "router": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DensityFunctionExpr"
+          },
+          "description": "Density and climate inputs. The `final_density` channel is required.",
+          "type": "object"
+        },
+        "sea_level": {
+          "description": "Exclusive Y coordinate of the fluid surface.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "min_y",
+        "height",
+        "block",
+        "sea_level",
+        "router"
       ],
       "type": "object"
     },

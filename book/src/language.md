@@ -1879,6 +1879,51 @@ exposed to air. A replacement can set its native block properties with
 `properties: { axis: "x" }`. Use vanilla property names and quoted tokens,
 boolean literals, or whole numbers. Generation applies to new chunks.
 
+### Authoring noise terrain
+
+A `noise` declaration defines octave amplitudes. A `density_function` can
+sample that noise, combine several expressions, or refer to another named
+density function. A `terrain` declaration uses a density expression to shape
+the ground and assigns a material to positive-density locations.
+
+```rust,ignore
+noise Ripple { first_octave: -7, amplitudes: [1.0, 0.5] }
+
+density_function Ground {
+    value: { add: [
+        { gradient: { from_y: 12, to_y: 40, from_value: 1.0, to_value: -1.0 } },
+        { clamp: {
+            input: { sample: { source: Ripple, xz_scale: 0.5, y_scale: 0 } },
+            min: -0.1,
+            max: 0.1,
+        } },
+    ] },
+}
+
+terrain QuartzHills {
+    min_y: 0,
+    height: 64,
+    block: Block::QuartzBlock,
+    density: Ground,
+}
+
+dimension Hills { biome: Biome::Plains, noise_settings: QuartzHills }
+```
+
+Use `add`, `mul`, `min`, and `max` with an array of two expressions. The
+`abs`, `square`, `cube`, `half_negative`, `quarter_negative`, and `squeeze`
+operators take one expression. Quoted namespaced IDs let you reuse noise or
+density resources from Minecraft or another pack. References between authored
+density functions must be acyclic.
+
+`min_y` and `height` are multiples of 16. Choose a dimension type that
+covers the generated range. Add `fluid: Block::Water` and `sea_level` to
+fill empty space below that height. The optional `router` object accepts
+`surface_level`, `continents`, `depth`, `erosion`, `ridges`, `temperature`,
+and `vegetation`. Omitted channels are zero. The biome source remains
+independent of the terrain settings. The generator affects newly generated
+chunks.
+
 ### Configuring and placing terrain features
 
 Use `configured_feature` to choose what generates. Use one or more

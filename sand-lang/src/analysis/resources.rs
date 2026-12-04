@@ -1120,6 +1120,72 @@ impl Cx {
                 ));
                 out.placed_features.push(feature);
             }
+            DataKind::Noise => {
+                let Some((octave, amplitudes)) = (|| {
+                    let octave = self.data_int(
+                        module,
+                        file,
+                        &get("first_octave")?.value,
+                        i64::from(i32::MIN),
+                        i64::from(i32::MAX),
+                    )?;
+                    let amplitudes = &get("amplitudes")?.value;
+                    let DataValue::Array(values, _) = amplitudes else {
+                        self.error(
+                            "noise",
+                            file,
+                            amplitudes.span(),
+                            "expected an array of amplitudes",
+                        );
+                        return None;
+                    };
+                    let amplitudes = values
+                        .iter()
+                        .map(|value| self.data_number(module, file, value))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some((octave, amplitudes))
+                })() else {
+                    return;
+                };
+                self.pointers.push((
+                    module_id,
+                    format!("/noises/{}", out.noises.len()),
+                    file,
+                    data.name.span,
+                ));
+                out.noises.push(sand::component::Noise::new(
+                    location,
+                    octave as i32,
+                    amplitudes,
+                ));
+            }
+            DataKind::DensityFunction => {
+                let Some(expr) = get("value")
+                    .and_then(|field| self.data_density_expr(module, file, &field.value, 0))
+                else {
+                    return;
+                };
+                self.pointers.push((
+                    module_id,
+                    format!("/density_functions/{}", out.density_functions.len()),
+                    file,
+                    data.name.span,
+                ));
+                out.density_functions
+                    .push(sand::component::DensityFunction::new(location, expr));
+            }
+            DataKind::Terrain => {
+                let Some(terrain) = self.data_noise_terrain(module, file, location, get) else {
+                    return;
+                };
+                self.pointers.push((
+                    module_id,
+                    format!("/noise_terrains/{}", out.noise_terrains.len()),
+                    file,
+                    data.name.span,
+                ));
+                out.noise_terrains.push(terrain);
+            }
             DataKind::OreFeature => {
                 let Some(feature) = self.data_ore_feature(module, file, location, get) else {
                     return;
@@ -1273,16 +1339,12 @@ impl Cx {
                             );
                             return;
                         }
-                        let noise_settings = self
-                            .data_expr(file, &field.value, "a quoted namespaced noise settings id")
-                            .and_then(|expr| match expr {
-                                Expr::Str { value, .. } if value.contains(':') => {
-                                    value.parse::<sand::ResourceLocation>().ok()
-                                }
-                                _ => None,
-                            });
-                        let Some(noise_settings) = noise_settings else {
-                            self.error("dimension", file, field.value.span(), "expected a namespaced noise settings id such as \"minecraft:overworld\"");
+                        let Some(noise_settings) = self.data_worldgen_reference(
+                            module,
+                            file,
+                            &field.value,
+                            DefKind::Terrain,
+                        ) else {
                             return;
                         };
                         let biome_source = if let Some(field) = standard_biomes {
@@ -3922,6 +3984,198 @@ impl Cx {
                 }
             }
             _ => unreachable!("configured feature fields are selected by kind"),
+        }
+    }
+
+    fn data_noise_terrain<'a>(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        id: sand::ResourceLocation,
+        get: impl Fn(&str) -> Option<&'a DataField>,
+    ) -> Option<pc::NoiseTerrain> {
+        let min_y = self.data_int(module, file, &get("min_y")?.value, -2032, 2031)?;
+        let height = self.data_int(module, file, &get("height")?.value, 16, 4064)?;
+        let block = self.data_feature_block_state(module, file, &get("block")?.value, None)?;
+        let fluid = match get("fluid") {
+            Some(field) => Some(self.data_feature_block_state(module, file, &field.value, None)?),
+            None => None,
+        };
+        let sea_level = match get("sea_level") {
+            Some(field) => self.data_int(module, file, &field.value, -2032, 2031)?,
+            None => 0,
+        };
+        let density = self.data_density_expr(module, file, &get("density")?.value, 0)?;
+        let mut router = BTreeMap::from([("final_density".to_string(), density)]);
+        if let Some(field) = get("router") {
+            for (name, value) in self.data_object_fields(
+                file,
+                &field.value,
+                "terrain router",
+                &[],
+                &[
+                    "surface_level",
+                    "continents",
+                    "depth",
+                    "erosion",
+                    "ridges",
+                    "temperature",
+                    "vegetation",
+                ],
+            )? {
+                router.insert(
+                    name.to_string(),
+                    self.data_density_expr(module, file, value, 0)?,
+                );
+            }
+        }
+        Some(pc::NoiseTerrain {
+            id,
+            min_y: min_y as i32,
+            height: height as i32,
+            block,
+            fluid,
+            sea_level: sea_level as i32,
+            router,
+        })
+    }
+
+    fn data_density_expr(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        value: &DataValue,
+        depth: usize,
+    ) -> Option<sand::component::DensityFunctionExpr> {
+        use sand::component::{
+            DensityFunctionBinaryOp as Binary, DensityFunctionExpr as ExprNode,
+            DensityFunctionUnaryOp as Unary,
+        };
+        if depth >= 20 {
+            self.error(
+                "density",
+                file,
+                value.span(),
+                "density expressions may nest at most 20 levels",
+            );
+            return None;
+        }
+        let DataValue::Object(fields, _) = value else {
+            if matches!(value, DataValue::Expr(Expr::Path(_) | Expr::Str { .. })) {
+                let id =
+                    self.data_worldgen_reference(module, file, value, DefKind::DensityFunction)?;
+                return Some(ExprNode::reference(id.into()));
+            }
+            return self
+                .data_number(module, file, value)
+                .map(ExprNode::constant);
+        };
+        let [field] = fields.as_slice() else {
+            self.error(
+                "density",
+                file,
+                value.span(),
+                "expected one density operator in braces",
+            );
+            return None;
+        };
+        let name = field.key.name.as_str();
+        let operand = &field.value;
+        let nested = |cx: &mut Self, value| cx.data_density_expr(module, file, value, depth + 1);
+        let binary = match name {
+            "add" => Some(Binary::Add),
+            "mul" => Some(Binary::Mul),
+            "min" => Some(Binary::Min),
+            "max" => Some(Binary::Max),
+            _ => None,
+        };
+        if let Some(op) = binary {
+            if let DataValue::Array(values, _) = operand
+                && let [left, right] = values.as_slice()
+            {
+                return Some(ExprNode::binary(
+                    op,
+                    nested(self, left)?,
+                    nested(self, right)?,
+                ));
+            }
+            self.error(
+                "density",
+                file,
+                operand.span(),
+                format!("`{name}` needs two operands in brackets"),
+            );
+            return None;
+        }
+        let unary = match name {
+            "abs" => Some(Unary::Abs),
+            "square" => Some(Unary::Square),
+            "cube" => Some(Unary::Cube),
+            "half_negative" => Some(Unary::HalfNegative),
+            "quarter_negative" => Some(Unary::QuarterNegative),
+            "squeeze" => Some(Unary::Squeeze),
+            _ => None,
+        };
+        if let Some(op) = unary {
+            return Some(ExprNode::unary(op, nested(self, operand)?));
+        }
+        let number = |cx: &mut Self, value| cx.data_number(module, file, value);
+        match name {
+            "sample" => {
+                let fields = self.data_object_fields(
+                    file,
+                    operand,
+                    name,
+                    &["source", "xz_scale", "y_scale"],
+                    &[],
+                )?;
+                let source = self.data_worldgen_reference(
+                    module,
+                    file,
+                    fields.get("source")?,
+                    DefKind::Noise,
+                )?;
+                Some(ExprNode::noise(
+                    source.into(),
+                    number(self, fields.get("xz_scale")?)?,
+                    number(self, fields.get("y_scale")?)?,
+                ))
+            }
+            "clamp" => {
+                let fields =
+                    self.data_object_fields(file, operand, name, &["input", "min", "max"], &[])?;
+                Some(ExprNode::clamp(
+                    nested(self, fields.get("input")?)?,
+                    number(self, fields.get("min")?)?,
+                    number(self, fields.get("max")?)?,
+                ))
+            }
+            "gradient" => {
+                let fields = self.data_object_fields(
+                    file,
+                    operand,
+                    name,
+                    &["from_y", "to_y", "from_value", "to_value"],
+                    &[],
+                )?;
+                let from = self.data_int(module, file, fields.get("from_y")?, -4064, 4062)?;
+                let to = self.data_int(module, file, fields.get("to_y")?, -4064, 4062)?;
+                Some(ExprNode::y_clamped_gradient(
+                    from as i32,
+                    to as i32,
+                    number(self, fields.get("from_value")?)?,
+                    number(self, fields.get("to_value")?)?,
+                ))
+            }
+            _ => {
+                self.error(
+                    "density",
+                    file,
+                    field.key.span,
+                    format!("unknown density operator `{name}`"),
+                );
+                None
+            }
         }
     }
 

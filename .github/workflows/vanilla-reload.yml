@@ -19,6 +19,7 @@ on:
       - "sand-build/src/vanilla_catalog.rs"
       - "scripts/validate_language.py"
       - "scripts/validate_language_values.py"
+      - "scripts/validate_language_terrain.py"
       - "sand-core/src/**"
       - "sand-macros/src/**"
       - "sand/src/**"
@@ -316,6 +317,14 @@ jobs:
           python3 scripts/validate_language_values.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-values"
+
+      - name: Validate authored terrain
+        if: matrix.version == '26.2' || matrix.version == '26.3'
+        run: |
+          cargo build -p sand-cli
+          python3 scripts/validate_language_terrain.py \
+            --version "${{ matrix.version }}" --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
+            --output "target/vanilla-reload/${{ matrix.version }}/language-terrain"
 
       - name: Validate 26.3 compute execution
         if: matrix.version == '26.3'

@@ -1,0 +1,24 @@
+#![pack(namespace = "noise_terrain", minecraft = "26.2")]
+
+noise Ripple { first_octave: -7, amplitudes: [1.0, 0.5] }
+
+density_function GentleRipple {
+    value: { clamp: { input: { sample: { source: Ripple, xz_scale: 0.5, y_scale: 0 } }, min: -0.1, max: 0.1 } },
+}
+
+density_function Ground {
+    value: { add: [
+        { gradient: { from_y: 12, to_y: 40, from_value: 1.0, to_value: -1.0 } },
+        GentleRipple,
+    ] },
+}
+
+terrain QuartzHills {
+    min_y: 0,
+    height: 64,
+    block: Block::QuartzBlock,
+    density: Ground,
+    router: { temperature: { abs: GentleRipple } },
+}
+
+dimension Hills { biome: Biome::Plains, noise_settings: QuartzHills }

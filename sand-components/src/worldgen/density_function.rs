@@ -73,7 +73,10 @@ const KIND: &str = "worldgen/density_function";
     variants(Abs = "`minecraft:abs`", Cube = "`minecraft:cube`", HalfNegative = "`minecraft:half_negative`", QuarterNegative = "`minecraft:quarter_negative`", Square = "`minecraft:square`", Squeeze = "`minecraft:squeeze`"),
 )]
 /// A single-argument density-function transform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DensityFunctionUnaryOp {
     /// `minecraft:abs`
     Abs,
@@ -116,7 +119,10 @@ impl DensityFunctionUnaryOp {
     variants(Add = "`minecraft:add`", Max = "`minecraft:max`", Min = "`minecraft:min`", Mul = "`minecraft:mul`"),
 )]
 /// A two-argument density-function combinator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DensityFunctionBinaryOp {
     /// `minecraft:add`
     Add,
@@ -157,18 +163,21 @@ impl DensityFunctionBinaryOp {
 ///
 /// Construct values through the named helpers rather than the variants
 /// directly; they keep boxing and the raw escape hatch visible at call sites.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DensityFunctionExpr {
     /// A bare constant value, serialized as a JSON number.
     Constant(#[doc = "A bare constant value, serialized as a JSON number."] f64),
     /// A reference to another density-function file, serialized as a string.
     Reference(
         #[doc = "A reference to another density-function file, serialized as a string."]
+        #[schemars(with = "String")]
         DensityFunctionId,
     ),
     /// `minecraft:noise` — samples a `worldgen/noise` parameter file.
     Noise {
         /// `noise` provides the noise identifier when `minecraft:noise` — samples a `worldgen/noise` parameter file.
+        #[schemars(with = "String")]
         noise: NoiseId,
         /// `xz_scale` provides the xz scale when `minecraft:noise` — samples a `worldgen/noise` parameter file.
         xz_scale: f64,
@@ -623,6 +632,10 @@ impl DensityFunctionExpr {
         example = "use sand::prelude::*;\n\nfn demonstrate(density_function_expr_value: &sand::component::DensityFunctionExpr)  {\n    let to_json = density_function_expr_value.to_json();\n}",
     )]
     pub fn to_json(&self) -> Value {
+        self.to_json_for(false)
+    }
+
+    pub(crate) fn to_json_for(&self, modern: bool) -> Value {
         match self {
             Self::Constant(value) => serde_json::json!(value),
             Self::Reference(id) => Value::String(id.to_string()),
@@ -639,7 +652,10 @@ impl DensityFunctionExpr {
             Self::Unary { op, argument } => {
                 let mut map = Map::new();
                 map.insert("type".into(), Value::String(op.type_id().into()));
-                map.insert("argument".into(), argument.to_json());
+                map.insert(
+                    if modern { "input" } else { "argument" }.into(),
+                    argument.to_json_for(modern),
+                );
                 Value::Object(map)
             }
             Self::Binary {
@@ -649,15 +665,34 @@ impl DensityFunctionExpr {
             } => {
                 let mut map = Map::new();
                 map.insert("type".into(), Value::String(op.type_id().into()));
-                map.insert("argument1".into(), argument1.to_json());
-                map.insert("argument2".into(), argument2.to_json());
+                map.insert(
+                    if modern { "left" } else { "argument1" }.into(),
+                    argument1.to_json_for(modern),
+                );
+                map.insert(
+                    if modern { "right" } else { "argument2" }.into(),
+                    argument2.to_json_for(modern),
+                );
                 Value::Object(map)
             }
             Self::Clamp { input, min, max } => serde_json::json!({
                 "type": "minecraft:clamp",
-                "input": input.to_json(),
+                "input": input.to_json_for(modern),
                 "min": min,
                 "max": max,
+            }),
+            Self::YClampedGradient {
+                from_y,
+                to_y,
+                from_value,
+                to_value,
+            } if modern => serde_json::json!({
+                "type": "minecraft:gradient",
+                "axis": "y",
+                "from_coordinate": from_y,
+                "to_coordinate": to_y,
+                "from_value": from_value,
+                "to_value": to_value,
             }),
             Self::YClampedGradient {
                 from_y,
@@ -675,7 +710,24 @@ impl DensityFunctionExpr {
         }
     }
 
-    fn validate_at(&self, location: &ResourceLocation, field: &str) -> SandResult<()> {
+    pub(crate) fn validate_at(&self, location: &ResourceLocation, field: &str) -> SandResult<()> {
+        self.validate_at_depth(location, field, 0)
+    }
+
+    fn validate_at_depth(
+        &self,
+        location: &ResourceLocation,
+        field: &str,
+        depth: usize,
+    ) -> SandResult<()> {
+        if depth >= 20 {
+            return Err(validation::error(
+                location,
+                KIND,
+                field,
+                "density expressions may nest at most 20 levels",
+            ));
+        }
         let finite = |name: &str, value: f64| -> SandResult<()> {
             if value.is_finite() {
                 return Ok(());
@@ -696,14 +748,14 @@ impl DensityFunctionExpr {
                 finite("xz_scale", *xz_scale)?;
                 finite("y_scale", *y_scale)
             }
-            Self::Unary { argument, .. } => argument.validate_at(location, field),
+            Self::Unary { argument, .. } => argument.validate_at_depth(location, field, depth + 1),
             Self::Binary {
                 argument1,
                 argument2,
                 ..
             } => {
-                argument1.validate_at(location, field)?;
-                argument2.validate_at(location, field)
+                argument1.validate_at_depth(location, field, depth + 1)?;
+                argument2.validate_at_depth(location, field, depth + 1)
             }
             Self::Clamp { input, min, max } => {
                 finite("min", *min)?;
@@ -716,7 +768,7 @@ impl DensityFunctionExpr {
                         &format!("clamp min must not exceed max; received {min}..={max}"),
                     ));
                 }
-                input.validate_at(location, field)
+                input.validate_at_depth(location, field, depth + 1)
             }
             Self::YClampedGradient {
                 from_y,
@@ -781,13 +833,34 @@ impl DensityFunctionExpr {
 /// assert_eq!(df.component_dir(), "worldgen/density_function");
 /// assert_eq!(df.to_json(), serde_json::json!(0.5));
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DensityFunction {
+    #[schemars(with = "String")]
     location: ResourceLocation,
     expr: DensityFunctionExpr,
 }
 
 impl DensityFunction {
+    /// Returns the expression this resource exports.
+    #[sand_macros::api(
+        registry = sand_api_contract,
+        path = "sand::component::DensityFunction::expression",
+        aliases = ["sand::prelude::DensityFunction::expression"],
+        module = "sand::component",
+        kind = "method",
+        summary = "Returns the expression this resource exports.",
+        context = "Read the typed expression from a named density resource for inspection or composition.",
+        minecraft = "The expression defines how the resource computes density during terrain generation.",
+        use_when = ["Inspecting dependencies of a density function"],
+        avoid_when = ["Constructing a new density function from an expression"],
+        returns = "A shared reference to the density expression.",
+        example = "use sand::component::DensityFunction;",
+    )]
+    pub fn expression(&self) -> &DensityFunctionExpr {
+        &self.expr
+    }
+
     /// Create a density function from a typed expression.
     #[sand_macros::api(
         registry = sand_api_contract,
@@ -884,6 +957,17 @@ impl DatapackComponent for DensityFunction {
 
     fn to_json(&self) -> Value {
         self.expr.to_json()
+    }
+
+    fn try_content_for(
+        &self,
+        caps: Option<&sand_version::VersionCaps>,
+    ) -> SandResult<crate::component::ComponentContent> {
+        self.validate()?;
+        Ok(crate::component::ComponentContent::Json(
+            self.expr
+                .to_json_for(caps.is_some_and(|caps| caps.is_at_least(26, 3, 0))),
+        ))
     }
 
     fn component_dir(&self) -> &'static str {

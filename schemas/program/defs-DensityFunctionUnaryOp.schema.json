@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A single-argument density-function transform.\n\n# Context\nA single-argument density-function transform. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunctionUnaryOp;\n```\nA single-argument density-function transform.",
+  "oneOf": [
+    {
+      "const": "abs",
+      "description": "`minecraft:abs`\n`minecraft:abs`",
+      "type": "string"
+    },
+    {
+      "const": "square",
+      "description": "`minecraft:square`\n`minecraft:square`",
+      "type": "string"
+    },
+    {
+      "const": "cube",
+      "description": "`minecraft:cube`\n`minecraft:cube`",
+      "type": "string"
+    },
+    {
+      "const": "half_negative",
+      "description": "`minecraft:half_negative`\n`minecraft:half_negative`",
+      "type": "string"
+    },
+    {
+      "const": "quarter_negative",
+      "description": "`minecraft:quarter_negative`\n`minecraft:quarter_negative`",
+      "type": "string"
+    },
+    {
+      "const": "squeeze",
+      "description": "`minecraft:squeeze`\n`minecraft:squeeze`",
+      "type": "string"
+    }
+  ]
+}

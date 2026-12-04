@@ -827,6 +827,19 @@ pub(super) fn lower(
             })?;
             lower.records.push(record);
         }
+        for (index, terrain) in module.noise_terrains.iter().enumerate() {
+            let record = records::component_to_record(&terrain.component(), Some(&ctx)).map_err(
+                |error| {
+                    vec![Diagnostic::error(
+                        "SAND_PROGRAM_RESOURCE",
+                        &owner,
+                        &format!("/noise_terrains/{index}"),
+                        error.to_string(),
+                    )]
+                },
+            )?;
+            lower.records.push(record);
+        }
         for (index, feature) in module.ore_features.iter().enumerate() {
             let (configured, placed) = feature.components();
             let components: [&dyn sand_components::component::DatapackComponent; 2] =

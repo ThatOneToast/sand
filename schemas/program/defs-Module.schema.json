@@ -66,6 +66,13 @@
       },
       "type": "array"
     },
+    "density_functions": {
+      "description": "Reusable density expressions for terrain generation.",
+      "items": {
+        "$ref": "defs-DensityFunction.schema.json"
+      },
+      "type": "array"
+    },
     "dialogs": {
       "description": "Native notice dialogs declared by this module.",
       "items": {
@@ -172,6 +179,20 @@
       "description": "Native menus with bounded sessions and ordered choices.",
       "items": {
         "$ref": "defs-MenuDefinition.schema.json"
+      },
+      "type": "array"
+    },
+    "noise_terrains": {
+      "description": "Native terrain settings for noise dimensions.",
+      "items": {
+        "$ref": "defs-NoiseTerrain.schema.json"
+      },
+      "type": "array"
+    },
+    "noises": {
+      "description": "Native noise parameters sampled by density functions.",
+      "items": {
+        "$ref": "defs-Noise.schema.json"
       },
       "type": "array"
     },

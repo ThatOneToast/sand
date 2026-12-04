@@ -122,7 +122,7 @@ pub enum ModuleSource {
  use_when = ["Integrating a language, DSL, or editor with Sand without Cargo per program"],
  avoid_when = ["Ordinary Rust gameplay authoring is better served by the prelude"],
  example = "let schema = sand::advanced::compiler::Compiler::schema();",
- fields(flows = "State machines bound to canonical player or global State fields.", id = "Id for this portable definition.", states = "States for this portable definition.", functions = "Functions for this portable definition.", load = "Load for this portable definition.", tick = "Tick for this portable definition.", tags = "Tags for this portable definition.", events = "Player event handlers, dispatched in declaration order.", items = "Custom items referred to by id.", recipes = "Crafting, cooking, and stonecutting recipes.", resource_tags = "Item, block, and entity-type tags.", loot_tables = "Loot tables.", boss_bars = "Boss bars, created at load.", damage_types = "Native damage type definitions.", predicates = "Reusable native world predicates.", advancements = "Native advancement resources.", dialogs = "Native notice dialog resources.", dimensions = "Native flat and noise dimension resources.", dimension_types = "Native environmental rules for dimensions.", biomes = "Native custom biome resources.", structure_templates = "Native structure template resources backed by Program::structure_assets.", structure_sets = "Native placement schedules for weighted structures.", ore_features = "Configured ore veins and biome-restricted placement.", configured_features = "Native block generation algorithms.", placed_features = "Ordered placement pipelines for configured features.", jigsaw_structures = "Native structures that expand from a jigsaw pool.", template_pools = "Weighted template choices for a jigsaw generator.", inventory_transfers = "Reusable inventory transfers between numbered player slots.", checkpoints = "Player-owned State checkpoint projections.", encounters = "Player-owned bounded priority encounters.", rosters = "Bounded online arena rosters.", status_effects = "Player-owned timed status effects.", archetypes = "Typed entities composed from entity State.", huds = "Reusable player-owned HUD definitions.", menus = "Player-owned native dialog menus.", projectiles = "Player-owned sampled projectile definitions.", progressions = "Player progression tracks.", sessions = "Owned progression session controllers.", abilities = "Player-owned activation definitions.", combats = "Custom health policies over player State.", jobs = "Player-owned bounded indexed jobs.", scenes = "Owned native display scenes."),
+ fields(noises = "Native noise parameters.", density_functions = "Reusable density expressions.", noise_terrains = "Typed terrain settings referenced by noise dimensions.", flows = "State machines bound to canonical player or global State fields.", id = "Id for this portable definition.", states = "States for this portable definition.", functions = "Functions for this portable definition.", load = "Load for this portable definition.", tick = "Tick for this portable definition.", tags = "Tags for this portable definition.", events = "Player event handlers, dispatched in declaration order.", items = "Custom items referred to by id.", recipes = "Crafting, cooking, and stonecutting recipes.", resource_tags = "Item, block, and entity-type tags.", loot_tables = "Loot tables.", boss_bars = "Boss bars, created at load.", damage_types = "Native damage type definitions.", predicates = "Reusable native world predicates.", advancements = "Native advancement resources.", dialogs = "Native notice dialog resources.", dimensions = "Native flat and noise dimension resources.", dimension_types = "Native environmental rules for dimensions.", biomes = "Native custom biome resources.", structure_templates = "Native structure template resources backed by Program::structure_assets.", structure_sets = "Native placement schedules for weighted structures.", ore_features = "Configured ore veins and biome-restricted placement.", configured_features = "Native block generation algorithms.", placed_features = "Ordered placement pipelines for configured features.", jigsaw_structures = "Native structures that expand from a jigsaw pool.", template_pools = "Weighted template choices for a jigsaw generator.", inventory_transfers = "Reusable inventory transfers between numbered player slots.", checkpoints = "Player-owned State checkpoint projections.", encounters = "Player-owned bounded priority encounters.", rosters = "Bounded online arena rosters.", status_effects = "Player-owned timed status effects.", archetypes = "Typed entities composed from entity State.", huds = "Reusable player-owned HUD definitions.", menus = "Player-owned native dialog menus.", projectiles = "Player-owned sampled projectile definitions.", progressions = "Player progression tracks.", sessions = "Owned progression session controllers.", abilities = "Player-owned activation definitions.", combats = "Custom health policies over player State.", jobs = "Player-owned bounded indexed jobs.", scenes = "Owned native display scenes."),
 )]
 pub struct Module {
     /// Explicit semantic identity, independent of source filename.
@@ -200,6 +200,15 @@ pub struct Module {
     /// Ordered placement pipelines for configured features.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed_features: Vec<sand_components::PlacedFeature>,
+    /// Native noise parameters sampled by density functions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noises: Vec<sand_components::Noise>,
+    /// Reusable density expressions for terrain generation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub density_functions: Vec<sand_components::DensityFunction>,
+    /// Native terrain settings for noise dimensions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noise_terrains: Vec<NoiseTerrain>,
     /// Native structures that expand from a jigsaw pool.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jigsaw_structures: Vec<JigsawStructure>,
@@ -282,6 +291,70 @@ impl Module {
                         ("placed_features", index, feature as &dyn DatapackComponent)
                     }),
             )
+            .chain(
+                self.noises
+                    .iter()
+                    .enumerate()
+                    .map(|(index, noise)| ("noises", index, noise as &dyn DatapackComponent)),
+            )
+            .chain(
+                self.density_functions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, density)| {
+                        (
+                            "density_functions",
+                            index,
+                            density as &dyn DatapackComponent,
+                        )
+                    }),
+            )
+    }
+}
+
+/// Terrain settings shared by one or more noise dimensions.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[sand_macros::api(
+ registry = sand_api_contract, path = "sand::advanced::compiler::NoiseTerrain", module = "sand::advanced::compiler",
+ summary = "Terrain settings shared by one or more noise dimensions.",
+ context = "Defines terrain geometry, materials, and a router of typed density expressions.",
+ minecraft = "Emits a native worldgen noise settings resource for the chosen target.",
+ use_when = ["Authoring custom terrain for a noise dimension"],
+ avoid_when = ["Using a built-in generator through its namespaced ID"],
+ example = "use sand::advanced::compiler::NoiseTerrain;",
+ fields(id = "Native noise settings identity.", min_y = "Bottom Y coordinate, aligned to 16 blocks.", height = "Generation height, aligned to 16 blocks.", block = "Material where final density is positive.", fluid = "Optional material below sea level when final density is negative.", sea_level = "Exclusive fluid surface Y coordinate.", router = "Density expressions for named terrain and climate channels."),
+)]
+pub struct NoiseTerrain {
+    /// Native noise settings identity.
+    #[schemars(with = "String")]
+    pub id: ResourceLocation,
+    /// Bottom Y coordinate, aligned to 16 blocks.
+    pub min_y: i32,
+    /// Height of the generated volume, aligned to 16 blocks.
+    pub height: i32,
+    /// Material where final density is positive.
+    pub block: sand_components::BlockState,
+    /// Material used below sea level in empty terrain. Defaults to air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fluid: Option<sand_components::BlockState>,
+    /// Exclusive Y coordinate of the fluid surface.
+    pub sea_level: i32,
+    /// Density and climate inputs. The `final_density` channel is required.
+    pub router: BTreeMap<String, sand_components::DensityFunctionExpr>,
+}
+
+impl NoiseTerrain {
+    pub(in crate::compiler::program) fn component(&self) -> sand_components::NoiseSettings {
+        sand_components::NoiseSettings::density_terrain(
+            self.id.clone(),
+            self.min_y,
+            self.height,
+            self.block.clone(),
+            self.fluid.clone(),
+            self.sea_level,
+            self.router.clone(),
+        )
     }
 }
 

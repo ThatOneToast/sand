@@ -990,6 +990,18 @@
                 },
                 {
                   "type": "STRING",
+                  "value": "noise"
+                },
+                {
+                  "type": "STRING",
+                  "value": "density_function"
+                },
+                {
+                  "type": "STRING",
+                  "value": "terrain"
+                },
+                {
+                  "type": "STRING",
                   "value": "inventory_transfer"
                 },
                 {

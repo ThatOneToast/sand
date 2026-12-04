@@ -353,6 +353,18 @@ pub fn describe(analysis: &Analysis, id: DefId) -> String {
                         "Native generation placement `{id}`. Include it in a biome generation step."
                     ),
                 ),
+                (crate::ast::DataKind::Noise, _) => (
+                    format!("{vis}noise {}", def.name),
+                    format!("Native noise `{id}`."),
+                ),
+                (crate::ast::DataKind::DensityFunction, _) => (
+                    format!("{vis}density_function {}", def.name),
+                    format!("Native density function `{id}`."),
+                ),
+                (crate::ast::DataKind::Terrain, _) => (
+                    format!("{vis}terrain {}", def.name),
+                    format!("Native terrain `{id}`."),
+                ),
                 (crate::ast::DataKind::OreFeature, _) => (
                     format!("{vis}ore_feature {}", def.name),
                     format!(
@@ -1317,6 +1329,9 @@ fn kind_of(kind: DefKind) -> CompletionKind {
         | DefKind::OreFeature
         | DefKind::ConfiguredFeature
         | DefKind::PlacedFeature
+        | DefKind::Noise
+        | DefKind::DensityFunction
+        | DefKind::Terrain
         | DefKind::StructureSet
         | DefKind::JigsawStructure
         | DefKind::TemplatePool
@@ -2794,6 +2809,21 @@ fn item_snippets(after_pub: bool) -> Vec<Completion> {
             "placed_feature",
             "ordered rules for terrain feature placement",
             r#"placed_feature ${1:Surface} { feature: ${2:Decoration}, placement: [{ count: ${3:6} }, in_square, { heightmap: world_surface_wg }, biome_filter] }"#,
+        ),
+        Completion::snippet(
+            "noise",
+            "native noise parameters",
+            "noise ${1:Ripple} { first_octave: ${2:-7}, amplitudes: [1.0, 0.5] }",
+        ),
+        Completion::snippet(
+            "density_function",
+            "reusable terrain density expression",
+            "density_function ${1:Ground} { value: { gradient: { from_y: ${2:16}, to_y: ${3:48}, from_value: 1, to_value: -1 } } }",
+        ),
+        Completion::snippet(
+            "terrain",
+            "terrain settings for a noise dimension",
+            "terrain ${1:Hills} { min_y: ${2:0}, height: ${3:128}, block: Block::${4:Stone}, density: ${5:Ground} }",
         ),
         Completion::snippet(
             "ore_feature",

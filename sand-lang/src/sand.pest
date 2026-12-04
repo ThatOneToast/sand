@@ -98,7 +98,7 @@ event_item = { kw_event ~ ident ~ ("(" ~ params? ~ ")")? ~ ";" }
 // `tag Name: Item { ... }`. The kind words are contextual, so they remain
 // usable as ordinary names elsewhere.
 data_item   = { data_kind ~ ident ~ (":" ~ ident)? ~ data_object }
-data_kind   = @{ ("item" | "recipe" | "tag" | "bossbar" | "loot" | "damage_type" | "predicate" | "advancement" | "dialog" | "dimension_type" | "dimension" | "biome" | "structure_template" | "structure_set" | "jigsaw_structure" | "template_pool" | "ore_feature" | "configured_feature" | "placed_feature" | "inventory_transfer" | "checkpoint" | "encounter" | "roster" | "status_effect" | "vfx" | "archetype" | "hud" | "menu" | "projectile" | "progression" | "session" | "ability" | "combat" | "job" | "scene") ~ !ident_char }
+data_kind   = @{ ("item" | "recipe" | "tag" | "bossbar" | "loot" | "damage_type" | "predicate" | "advancement" | "dialog" | "dimension_type" | "dimension" | "biome" | "structure_template" | "structure_set" | "jigsaw_structure" | "template_pool" | "ore_feature" | "configured_feature" | "placed_feature" | "noise" | "density_function" | "terrain" | "inventory_transfer" | "checkpoint" | "encounter" | "roster" | "status_effect" | "vfx" | "archetype" | "hud" | "menu" | "projectile" | "progression" | "session" | "ability" | "combat" | "job" | "scene") ~ !ident_char }
 data_object = { "{" ~ (data_field ~ ("," ~ data_field)* ~ ","?)? ~ "}" }
 data_field  = { (ident | string) ~ ":" ~ data_value }
 data_value  = { data_array | data_object | expr }

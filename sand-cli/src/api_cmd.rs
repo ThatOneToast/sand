@@ -4562,8 +4562,10 @@ mod tests {
                     || entry.canonical_path.starts_with("sand::advanced::")
             })
             .collect::<Vec<_>>();
-        assert_eq!(entries.len(), 1297);
+        assert_eq!(entries.len(), 1316);
         for member in [
+            "ArchetypeBinding",
+            "NoiseTerrain",
             "CaptureEntity",
             "CaptureEntity::relation",
             "WithEntity",

@@ -4,6 +4,8 @@
 //! so users can supply the exact structure required, while providing typed
 //! helpers for the most commonly adjusted top-level fields.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -12,7 +14,7 @@ use crate::error::Result as SandResult;
 use crate::resource_location::ResourceLocation;
 use crate::validation;
 use crate::worldgen::DensityFunctionExpr;
-use crate::{BlockId, BlockState};
+use crate::{BiomeId, BlockId, BlockState};
 
 const KIND: &str = "worldgen/noise_settings";
 
@@ -52,12 +54,73 @@ pub struct NoiseSettings {
     terrain: Option<TerrainShape>,
 }
 
+/// An ordered material override selected by biome and absolute height.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[sand_macros::api(
+    registry = sand_api_contract,
+    path = "sand::component::TerrainSurface",
+    module = "sand::component",
+    summary = "Chooses a terrain material where its optional biome and height filters match.",
+    context = "Earlier rules take priority. Omitted filters match all biomes or heights.",
+    minecraft = "Emits a conditional entry in the target's native material or surface rule.",
+    use_when = ["Changing the surface material by biome or height"],
+    avoid_when = ["Using the default terrain block everywhere"],
+    example = "use sand::component::TerrainSurface;",
+    fields(block = "Replacement terrain material.", biome = "Optional biome filter.", min_y = "Optional inclusive minimum absolute Y.", max_y = "Optional inclusive maximum absolute Y."),
+)]
+pub struct TerrainSurface {
+    /// Replacement terrain material.
+    pub block: BlockState,
+    /// Optional biome identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub biome: Option<BiomeId>,
+    /// Inclusive minimum absolute Y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_y: Option<i32>,
+    /// Inclusive maximum absolute Y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_y: Option<i32>,
+}
+
+impl TerrainSurface {
+    fn to_json(&self, modern: bool) -> Value {
+        let mut rule =
+            json!({"type": "minecraft:block", "result_state": self.block.to_feature_json(modern)});
+        let when = |condition, rule| json!({"type": "minecraft:condition", "if_true": condition, "then_run": rule});
+        let y_at_least = |y| {
+            json!({
+                "type": "minecraft:y_above", "anchor": {"absolute": y},
+                "add_stone_depth": false, "surface_depth_multiplier": 0,
+            })
+        };
+        if let Some(max) = self.max_y.filter(|&max| max < MAX_SEA_LEVEL) {
+            rule = when(
+                json!({"type": "minecraft:not", "invert": y_at_least(max + 1)}),
+                rule,
+            );
+        }
+        if let Some(min) = self.min_y {
+            rule = when(y_at_least(min), rule);
+        }
+        if let Some(biome) = &self.biome {
+            rule = when(
+                json!({"type": "minecraft:biome", "biome_is": biome.to_string()}),
+                rule,
+            );
+        }
+        rule
+    }
+}
+
 struct TerrainShape {
     min_y: i32,
     height: i32,
     block: BlockState,
     fluid: BlockState,
     router: BTreeMap<String, DensityFunctionExpr>,
+    surface: Vec<TerrainSurface>,
 }
 
 const ROUTER_CHANNELS: &[&str] = &[
@@ -84,7 +147,18 @@ const LEGACY_ROUTER_CHANNELS: &[&str] = &[
 impl TerrainShape {
     fn to_json(&self, settings: &NoiseSettings, modern: bool) -> Value {
         let block = self.block.to_feature_json(modern);
-        let rule = json!({"type": "minecraft:block", "result_state": block});
+        let fallback = json!({"type": "minecraft:block", "result_state": block});
+        let rule = if self.surface.is_empty() {
+            fallback
+        } else {
+            let sequence = self
+                .surface
+                .iter()
+                .map(|surface| surface.to_json(modern))
+                .chain(std::iter::once(fallback))
+                .collect::<Vec<_>>();
+            json!({"type": "minecraft:sequence", "sequence": sequence})
+        };
         let mut router = serde_json::Map::new();
         for &name in ROUTER_CHANNELS {
             let key = match (name, modern) {
@@ -161,8 +235,19 @@ impl NoiseSettings {
             block,
             fluid: fluid.unwrap_or_else(|| BlockState::new(BlockId::minecraft("air").unwrap())),
             router,
+            surface: Vec::new(),
         });
         settings
+    }
+
+    /// Attach typed surface rules to density terrain.
+    #[doc(hidden)]
+    pub fn terrain_surface(mut self, surface: Vec<TerrainSurface>) -> Self {
+        self.terrain
+            .as_mut()
+            .expect("density terrain settings")
+            .surface = surface;
+        self
     }
 
     /// Sets the sea level in blocks.
@@ -321,6 +406,20 @@ impl DatapackComponent for NoiseSettings {
                     ));
                 }
                 expr.validate_at(&self.location, name)?;
+            }
+            for (index, rule) in terrain.surface.iter().enumerate() {
+                let (min, max) = (
+                    rule.min_y.unwrap_or(MIN_SEA_LEVEL),
+                    rule.max_y.unwrap_or(MAX_SEA_LEVEL),
+                );
+                if min < MIN_SEA_LEVEL || max > MAX_SEA_LEVEL || min > max {
+                    return Err(validation::error(
+                        &self.location,
+                        KIND,
+                        &format!("surface[{index}]"),
+                        "surface Y bounds must be ordered and lie within -2032..=2031",
+                    ));
+                }
             }
             return Ok(());
         }

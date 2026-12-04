@@ -564,9 +564,10 @@ environment. For example, save this as `.zed/debug.json`:
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
 paused invocations at that site. Step Over runs to the next instrumented line
 that an invocation reaches. The adapter displays the source location of a
-paused continuation. For server breakpoints, the Locals scope shows named
-scalar locals retained in the first pending continuation at that site.
-Minecraft keeps ticking during the debug session.
+paused continuation. The Locals scope shows named scalar locals retained in
+one pending continuation at that site. For an entity breakpoint, the adapter
+reads all those values from the same wait marker. Minecraft keeps ticking
+during the debug session.
 
 
 
@@ -2096,6 +2097,21 @@ fill empty space below that height. The optional `router` object accepts
 and `vegetation`. Omitted channels are zero. The biome source remains
 independent of the terrain settings. The generator affects newly generated
 chunks.
+
+An optional `surface` list overrides the material of solid terrain. The first
+entry whose biome and inclusive Y bounds match wins. Missing filters match
+every biome or height. Positions without a matching entry use the terrain's
+`block`.
+
+```rust,ignore
+terrain GraniteRidge {
+    min_y: 0, height: 96, block: Block::Stone, density: Ground,
+    surface: [
+        { block: Block::SnowBlock, biome: Biome::SnowyPlains, min_y: 64 },
+        { block: Block::Granite, min_y: 16, max_y: 31 },
+    ],
+}
+```
 
 ### Configuring and placing terrain features
 

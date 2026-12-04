@@ -366,7 +366,8 @@ pub mod component {
         OreConfig, OreTarget, PlacedFeature, PlacementModifier, PotionContents, RawComponent,
         RawJson, RawSnbt, Result, RuleTest, SandError, SoundEventDefinition, SpawnCondition,
         SpawnCost, StatusEffectInstance, StructureTemplate, SuspiciousStewEffect, TagEntry,
-        TagRegistry, TemperatureModifier, TypedTag, VanillaNoiseSettings, WrittenBook,
+        TagRegistry, TemperatureModifier, TerrainSurface, TypedTag, VanillaNoiseSettings,
+        WrittenBook,
     };
     pub use sand_core::components::*;
 }

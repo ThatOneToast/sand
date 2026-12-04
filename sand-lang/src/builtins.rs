@@ -3887,6 +3887,14 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
     ),
     f(
         "terrain",
+        "surface",
+        FieldKind::ResourceId,
+        false,
+        "Ordered material overrides by biome and absolute Y.",
+        "[{ block: Block::${1:GrassBlock}, min_y: ${2:64} }]",
+    ),
+    f(
+        "terrain",
         "router",
         FieldKind::ResourceId,
         false,

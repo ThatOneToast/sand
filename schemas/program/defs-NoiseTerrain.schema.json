@@ -43,6 +43,13 @@
       "description": "Exclusive Y coordinate of the fluid surface.",
       "format": "int32",
       "type": "integer"
+    },
+    "surface": {
+      "description": "Earlier matching rules take priority; unmatched positions use the default block.",
+      "items": {
+        "$ref": "defs-TerrainSurface.schema.json"
+      },
+      "type": "array"
     }
   },
   "required": [

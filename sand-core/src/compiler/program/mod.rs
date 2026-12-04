@@ -195,7 +195,7 @@ pub struct CommandSources {
     minecraft = "Reads the native queue or owner ledger without ticking, cancelling, or resuming it.",
     use_when = ["Inspecting delayed work in a running Minecraft development world"],
     avoid_when = ["Cancelling a wait or asking a continuation to resume"],
-    fields(site = "Stable identity of the compiled wait site.", group = "Optional authored cancellation group.", command = "Read-only Minecraft query.", frame_query = "Read-only Minecraft query for the first pending server frame.", frame_fields = "Ordered field references in the saved frame.", origin = "Optional portable operation origin."),
+    fields(site = "Stable identity of the compiled wait site.", group = "Optional authored cancellation group.", command = "Read-only Minecraft query.", frame_query = "Read-only Minecraft query for a pending frame.", frame_fields = "Ordered field references in the saved frame.", origin = "Optional portable operation origin."),
     example = "use sand::advanced::compiler::WaitInspection;",
 )]
 pub struct WaitInspection {
@@ -205,7 +205,7 @@ pub struct WaitInspection {
     pub group: Option<String>,
     /// Read-only command addressing the same queue or ledger used by the runtime.
     pub command: String,
-    /// Query for the first pending server frame, when the runtime stores it in global storage.
+    /// Query for a pending frame in a server queue or on an entity wait marker.
     pub frame_query: Option<String>,
     /// Fields stored in order as `f0`, `f1` and subsequent keys.
     pub frame_fields: Vec<FieldReference>,

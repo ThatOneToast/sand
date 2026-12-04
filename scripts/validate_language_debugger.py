@@ -25,8 +25,15 @@ pub fn run() {
     Journal.value += 1;
 }
 pub fn reset() { Journal.value = 0; }
+pub fn entity_run() {
+    let local = 73;
+    Journal.value = local;
+}
 """
-BREAKPOINTS = ["--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6"]
+BREAKPOINTS = [
+    "--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6",
+    "--break-at", "pack.sand:11",
+]
 
 
 class DebugProtocol:
@@ -147,6 +154,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 attach = dap.send("attach", {
                     "package": str(self.args.source), "rconPort": self.rcon_port,
                     "breakAtServer": ["pack.sand:5", "pack.sand:6"],
+                    "breakAt": ["pack.sand:11"],
                 })
                 dap.event("initialized")
                 reply = dap.request("setBreakpoints", {
@@ -172,6 +180,24 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
+                self.load_test_chunk("minecraft:overworld")
+                dap.request("setBreakpoints", {
+                    "source": {"path": str(self.args.source)},
+                    "breakpoints": [{"line": 11}],
+                })
+                self.send('summon minecraft:marker 0 80 0 {Tags:["sand_debugger_probe"]}')
+                self.send("execute as @e[type=minecraft:marker,tag=sand_debugger_probe,limit=1] at @s run function line_debug:entity_run")
+                dap.event("stopped")
+                self.assert_frame(dap, 11)
+                scopes = dap.request("scopes", {"frameId": 1})["scopes"]
+                if not scopes:
+                    raise ValidationFailure("debug adapter", "expected an entity frame scope")
+                variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
+                if not any(item["name"] == "local" and item["value"] == "73" for item in variables):
+                    raise ValidationFailure("debug adapter", f"expected entity local = 73, got {variables}")
+                self.wait_value(42)
+                dap.request("continue", {"threadId": 1})
+                self.wait_value(73)
                 dap.request("disconnect")
                 dap.event("terminated")
                 if process.wait(timeout=10) != 0:

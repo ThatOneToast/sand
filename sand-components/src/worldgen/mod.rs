@@ -29,7 +29,7 @@ pub use density_function::{
 pub use dimension::Dimension;
 pub use dimension_type::{DimensionType, MonsterSpawnLightLevel};
 pub use noise::Noise;
-pub use noise_settings::NoiseSettings;
+pub use noise_settings::{NoiseSettings, TerrainSurface};
 pub use placed_feature::{PlacedFeature, PlacementModifier};
 pub use processor_list::{Processor, ProcessorList, ProcessorRule};
 pub use providers::{

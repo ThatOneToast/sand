@@ -25,8 +25,20 @@ dimension Hills { biome: Biome::Plains, noise_settings: QuartzHills }
 
 biome QuartzGrove {}
 
+terrain LayeredHills {
+    min_y: 0,
+    height: 64,
+    block: Block::QuartzBlock,
+    density: Ground,
+    router: { temperature: { abs: GentleRipple } },
+    surface: [
+        { block: Block::GoldBlock, biome: QuartzGrove, min_y: 8, max_y: 16 },
+        { block: Block::CopperBlock, min_y: 8 },
+    ],
+}
+
 dimension ClimateHills {
-    noise_settings: QuartzHills,
+    noise_settings: LayeredHills,
     climate_biomes: [
         { biome: Biome::Desert, temperature: -1 },
         { biome: QuartzGrove, temperature: [0, 2] },

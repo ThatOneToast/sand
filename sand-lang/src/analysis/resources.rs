@@ -4171,6 +4171,11 @@ impl Cx {
                 );
             }
         }
+        let surface = if let Some(field) = get("surface") {
+            self.data_terrain_surface(module, file, &field.value)?
+        } else {
+            Vec::new()
+        };
         Some(pc::NoiseTerrain {
             id,
             min_y: min_y as i32,
@@ -4179,7 +4184,73 @@ impl Cx {
             fluid,
             sea_level: sea_level as i32,
             router,
+            surface,
         })
+    }
+
+    fn data_terrain_surface(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        value: &DataValue,
+    ) -> Option<Vec<sand::component::TerrainSurface>> {
+        let DataValue::Array(entries, _) = value else {
+            self.error(
+                "terrain",
+                file,
+                value.span(),
+                "expected an ordered list of material overrides",
+            );
+            return None;
+        };
+        entries
+            .iter()
+            .map(|entry| {
+                let fields = self.data_object_fields(
+                    file,
+                    entry,
+                    "surface override",
+                    &["block"],
+                    &["biome", "min_y", "max_y"],
+                )?;
+                let block =
+                    self.data_feature_block_state(module, file, fields.get("block")?, None)?;
+                let biome = if let Some(value) = fields.get("biome") {
+                    let expr = self.data_expr(file, value, "a biome")?;
+                    Some(
+                        self.vanilla_value(module, file, expr, "Biome")?
+                            .parse::<sand::ResourceLocation>()
+                            .ok()?
+                            .into(),
+                    )
+                } else {
+                    None
+                };
+                let mut bound = |key| match fields.get(key) {
+                    Some(value) => self
+                        .data_int(module, file, value, -2032, 2031)
+                        .map(|y| Some(y as i32)),
+                    None => Some(None),
+                };
+                let min_y = bound("min_y")?;
+                let max_y = bound("max_y")?;
+                if min_y.zip(max_y).is_some_and(|(min, max)| min > max) {
+                    self.error(
+                        "terrain",
+                        file,
+                        entry.span(),
+                        "surface min_y must not exceed max_y",
+                    );
+                    return None;
+                }
+                Some(sand::component::TerrainSurface {
+                    block,
+                    biome,
+                    min_y,
+                    max_y,
+                })
+            })
+            .collect()
     }
 
     fn data_density_expr(

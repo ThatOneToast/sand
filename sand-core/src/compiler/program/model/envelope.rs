@@ -323,7 +323,7 @@ impl Module {
  use_when = ["Authoring custom terrain for a noise dimension"],
  avoid_when = ["Using a built-in generator through its namespaced ID"],
  example = "use sand::advanced::compiler::NoiseTerrain;",
- fields(id = "Native noise settings identity.", min_y = "Bottom Y coordinate, aligned to 16 blocks.", height = "Generation height, aligned to 16 blocks.", block = "Material where final density is positive.", fluid = "Optional material below sea level when final density is negative.", sea_level = "Exclusive fluid surface Y coordinate.", router = "Density expressions for named terrain and climate channels."),
+ fields(id = "Native noise settings identity.", min_y = "Bottom Y coordinate, aligned to 16 blocks.", height = "Generation height, aligned to 16 blocks.", block = "Material where final density is positive.", fluid = "Optional material below sea level when final density is negative.", sea_level = "Exclusive fluid surface Y coordinate.", router = "Density expressions for named terrain and climate channels.", surface = "Ordered conditional material overrides."),
 )]
 pub struct NoiseTerrain {
     /// Native noise settings identity.
@@ -342,6 +342,9 @@ pub struct NoiseTerrain {
     pub sea_level: i32,
     /// Density and climate inputs. The `final_density` channel is required.
     pub router: BTreeMap<String, sand_components::DensityFunctionExpr>,
+    /// Earlier matching rules take priority; unmatched positions use the default block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surface: Vec<sand_components::TerrainSurface>,
 }
 
 impl NoiseTerrain {
@@ -355,6 +358,7 @@ impl NoiseTerrain {
             self.sea_level,
             self.router.clone(),
         )
+        .terrain_surface(self.surface.clone())
     }
 }
 

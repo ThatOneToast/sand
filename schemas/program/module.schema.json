@@ -6614,6 +6614,13 @@
           "description": "Exclusive Y coordinate of the fluid surface.",
           "format": "int32",
           "type": "integer"
+        },
+        "surface": {
+          "description": "Earlier matching rules take priority; unmatched positions use the default block.",
+          "items": {
+            "$ref": "#/$defs/TerrainSurface"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9054,6 +9061,43 @@
           "type": "string"
         }
       ]
+    },
+    "TerrainSurface": {
+      "additionalProperties": false,
+      "description": "An ordered material override selected by biome and absolute height.",
+      "properties": {
+        "biome": {
+          "description": "Optional biome identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "block": {
+          "$ref": "#/$defs/BlockState",
+          "description": "Replacement terrain material."
+        },
+        "max_y": {
+          "description": "Inclusive maximum absolute Y.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_y": {
+          "description": "Inclusive minimum absolute Y.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "block"
+      ],
+      "type": "object"
     },
     "TextColor": {
       "description": "One of Minecraft's sixteen named text colours.",

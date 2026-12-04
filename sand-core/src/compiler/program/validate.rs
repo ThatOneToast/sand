@@ -1948,6 +1948,22 @@ pub(super) fn validate(
                     );
                 }
             }
+            for (index, surface) in terrain.surface.iter().enumerate() {
+                if !block_id(&surface.block.block().to_string()) {
+                    push(
+                        format!("{ptr}/surface/{index}/block"),
+                        format!("unknown block `{}`", surface.block.block()),
+                    );
+                }
+                if let Some(biome) = &surface.biome
+                    && !available(&biome.to_string(), "minecraft:worldgen/biome")
+                {
+                    push(
+                        format!("{ptr}/surface/{index}/biome"),
+                        format!("unknown biome `{biome}`"),
+                    );
+                }
+            }
             if let Err(error) = terrain.component().validate() {
                 push(ptr, error.to_string());
             }

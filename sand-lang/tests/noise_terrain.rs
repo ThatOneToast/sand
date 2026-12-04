@@ -35,6 +35,19 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
             climate["biomes"][1]["parameters"]["temperature"],
             serde_json::json!([0.0, 2.0])
         );
+        let layered = resource("worldgen/noise_settings/layered_hills");
+        let rule = if version == "26.2" {
+            "surface_rule"
+        } else {
+            "material_rule"
+        };
+        let entries = layered[rule]["sequence"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries[0]["if_true"]["biome_is"],
+            "noise_terrain:quartz_grove"
+        );
+        assert_eq!(entries[1]["if_true"]["anchor"]["absolute"], 8);
         if version == "26.2" {
             assert_eq!(noise["firstOctave"], -7);
             assert_eq!(noise["amplitudes"][1], 0.5);

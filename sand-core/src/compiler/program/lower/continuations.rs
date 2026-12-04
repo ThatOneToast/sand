@@ -88,11 +88,14 @@ impl Lower<'_> {
         }
 
         let ledger = crate::gameplay::identity::resource(&id, "task_ledger");
+        let tag = crate::gameplay::identity::task_tag(&id).expect("compiled wait identity");
         self.wait_sites.push(super::super::WaitInspection {
             site: id.to_string(),
             group: group.map(str::to_owned),
             command: format!("data get storage {ledger} active"),
-            frame_query: None,
+            frame_query: Some(format!(
+                "data get entity @e[type=minecraft:marker,tag={tag},limit=1] data.sand_wait"
+            )),
             frame_fields: fields.to_vec(),
             origin: origin.cloned(),
         });

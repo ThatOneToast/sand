@@ -3839,6 +3839,22 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
     ),
     f(
         "configured_feature",
+        "disk",
+        FieldKind::ResourceId,
+        false,
+        "A shallow disk that replaces the selected blocks.",
+        "{ block: Block::${1:Clay}, replace: [Block::${2:Dirt}], radius: 3, half_height: 1 }",
+    ),
+    f(
+        "configured_feature",
+        "block_blob",
+        FieldKind::ResourceId,
+        false,
+        "A rounded outcrop resting on selected blocks.",
+        "{ block: Block::${1:MossyCobblestone}, can_place_on: [Block::${2:GrassBlock}] }",
+    ),
+    f(
+        "configured_feature",
         "no_op",
         FieldKind::Bool,
         false,

@@ -31,6 +31,9 @@ enum Command {
         /// Use a specific server JAR instead of the verified version cache
         #[arg(long)]
         jar: Option<PathBuf>,
+        /// Executable that connects each fixture player requested by an authored test
+        #[arg(long)]
+        client: Option<PathBuf>,
         /// Accept the Minecraft EULA for this test server
         #[arg(long)]
         accept_eula: bool,
@@ -269,6 +272,7 @@ pub fn run(args: LangArgs) -> Result<()> {
             input,
             list,
             jar,
+            client,
             accept_eula,
             timeout,
         } => {
@@ -285,6 +289,7 @@ pub fn run(args: LangArgs) -> Result<()> {
             crate::lang_test::run(
                 &analysis,
                 jar,
+                client,
                 accept_eula,
                 std::time::Duration::from_secs(timeout),
             )

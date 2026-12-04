@@ -257,6 +257,18 @@ enum Feature {
         state: BlockState,
         height: u32,
     },
+    BlockBlob {
+        state: BlockState,
+        #[schemars(with = "Vec<String>")]
+        can_place_on: Vec<BlockId>,
+    },
+    Disk {
+        state: BlockState,
+        #[schemars(with = "Vec<String>")]
+        replace: Vec<BlockId>,
+        radius: u32,
+        half_height: u32,
+    },
     Ore(OreConfig),
     Raw {
         #[schemars(with = "String")]
@@ -272,11 +284,19 @@ impl Feature {
             Self::SimpleBlock { .. } => "minecraft:simple_block".to_string(),
             Self::FillLayer { .. } => "minecraft:fill_layer".to_string(),
             Self::Ore(_) => "minecraft:ore".to_string(),
+            Self::BlockBlob { .. } => "minecraft:block_blob".to_string(),
+            Self::Disk { .. } => "minecraft:disk".to_string(),
             Self::Raw { feature_type, .. } => feature_type.to_string(),
         }
     }
 
     fn config_json(&self, modern: bool) -> Value {
+        let matching = |blocks: &[BlockId]| {
+            serde_json::json!({
+                "type": "minecraft:matching_blocks",
+                "blocks": blocks.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            })
+        };
         match self {
             Self::NoOp => serde_json::json!({}),
             Self::SimpleBlock { to_place } => serde_json::json!({
@@ -287,6 +307,24 @@ impl Feature {
                 "height": height,
             }),
             Self::Ore(config) => config.to_json(modern),
+            Self::BlockBlob {
+                state,
+                can_place_on,
+            } => serde_json::json!({
+                "state": state.to_feature_json(modern),
+                "can_place_on": matching(can_place_on),
+            }),
+            Self::Disk {
+                state,
+                replace,
+                radius,
+                half_height,
+            } => serde_json::json!({
+                "state_provider": BlockStateProvider::simple(state.clone()).to_feature_json(modern),
+                "target": matching(replace),
+                "radius": radius,
+                "half_height": half_height,
+            }),
             Self::Raw { config, .. } => config.as_value().clone(),
         }
     }
@@ -423,6 +461,68 @@ impl ConfiguredFeature {
         }
     }
 
+    /// Make a rounded outcrop from one material.
+    #[sand_macros::api(
+        registry = sand_api_contract,
+        path = "sand::component::ConfiguredFeature::block_blob",
+        aliases = ["sand::prelude::ConfiguredFeature::block_blob"],
+        module = "sand::component",
+        summary = "Make a rounded outcrop from one material.",
+        context = "A placed feature chooses the candidate positions. The supplied support blocks constrain where the outcrop can start.",
+        minecraft = "Emits the minecraft:block_blob configured feature.",
+        use_when = ["Generating surface boulders from authored block states"],
+        avoid_when = ["Replacing existing blocks in a flat layer"],
+        params(location = "Configured feature registry identity.", state = "Outcrop material.", can_place_on = "Nonempty list of valid support blocks."),
+        returns = "A block blob feature definition.",
+        example = "use sand::component::ConfiguredFeature;",
+    )]
+    pub fn block_blob(
+        location: ResourceLocation,
+        state: BlockState,
+        can_place_on: Vec<BlockId>,
+    ) -> Self {
+        Self {
+            location,
+            feature: Feature::BlockBlob {
+                state,
+                can_place_on,
+            },
+        }
+    }
+
+    /// Replace selected material within a horizontal disk, with optional thickness.
+    #[sand_macros::api(
+        registry = sand_api_contract,
+        path = "sand::component::ConfiguredFeature::disk",
+        aliases = ["sand::prelude::ConfiguredFeature::disk"],
+        module = "sand::component",
+        summary = "Replace selected material within a horizontal disk, with optional thickness.",
+        context = "A placed feature supplies the candidate centers. Radius is in 0..=8 and half_height in 0..=4.",
+        minecraft = "Emits the minecraft:disk configured feature.",
+        use_when = ["Generating shallow material deposits"],
+        avoid_when = ["Adding blocks in open air"],
+        params(location = "Configured feature registry identity.", state = "Material used for the deposit.", replace = "Nonempty list of replaceable blocks.", radius = "Horizontal radius in blocks.", half_height = "Thickness on each side of the center."),
+        returns = "A disk feature definition.",
+        example = "use sand::component::ConfiguredFeature;",
+    )]
+    pub fn disk(
+        location: ResourceLocation,
+        state: BlockState,
+        replace: Vec<BlockId>,
+        radius: u32,
+        half_height: u32,
+    ) -> Self {
+        Self {
+            location,
+            feature: Feature::Disk {
+                state,
+                replace,
+                radius,
+                half_height,
+            },
+        }
+    }
+
     /// Author a configured feature from an explicitly raw feature type and
     /// config object.
     ///
@@ -520,6 +620,48 @@ impl DatapackComponent for ConfiguredFeature {
                     0,
                     MAX_FILL_LAYER_HEIGHT,
                 )
+            }
+            Feature::BlockBlob {
+                state,
+                can_place_on,
+            } => {
+                validation::require_non_empty_collection(
+                    &self.location,
+                    KIND,
+                    "config.can_place_on",
+                    can_place_on.len(),
+                )?;
+                state.validate(&self.location, KIND, "config.state")
+            }
+            Feature::Disk {
+                state,
+                replace,
+                radius,
+                half_height,
+            } => {
+                validation::require_non_empty_collection(
+                    &self.location,
+                    KIND,
+                    "config.target",
+                    replace.len(),
+                )?;
+                validation::require_u32_in_range(
+                    &self.location,
+                    KIND,
+                    "config.radius",
+                    *radius,
+                    0,
+                    8,
+                )?;
+                validation::require_u32_in_range(
+                    &self.location,
+                    KIND,
+                    "config.half_height",
+                    *half_height,
+                    0,
+                    4,
+                )?;
+                state.validate(&self.location, KIND, "config.state")
             }
             Feature::Ore(config) => config.validate(&self.location),
             Feature::Raw {

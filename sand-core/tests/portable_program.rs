@@ -39,6 +39,7 @@ fn counter() -> Program {
             structure_sets: vec![],
             ore_features: vec![],
             configured_features: vec![],
+            cave_carvers: vec![],
             placed_features: vec![],
             noises: vec![],
             density_functions: vec![],

@@ -31,6 +31,14 @@ configured_carver ShallowCaves {
 
 biome QuartzGrove { carvers: [ShallowCaves] }
 
+configured_feature QuartzDeposit {
+    disk: { block: Block::QuartzBlock, replace: [Block::Stone], radius: 3, half_height: 1 },
+}
+
+configured_feature MossOutcrop {
+    block_blob: { block: Block::MossyCobblestone, can_place_on: [Block::QuartzBlock] },
+}
+
 terrain LayeredHills {
     min_y: 0,
     height: 64,

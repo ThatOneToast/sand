@@ -46,3 +46,25 @@ fn survives_reload() -> bool {
     assert!(Scores.count == 72);
     return Scores.loads == 1;
 }
+
+player state Participant { order: number }
+
+fn setup_players() {
+    Scores.count = 0;
+    for participant in players() {
+        Scores.count += 1;
+        Participant.order = Scores.count;
+    }
+}
+
+#[test(players = 2, setup = setup_players, reload = true)]
+fn player_state_survives_reload() -> bool {
+    let mut first = 0;
+    let mut second = 0;
+    for participant in players() {
+        if Participant.order == 1 { first += 1; }
+        if Participant.order == 2 { second += 1; }
+    }
+    assert!(Scores.count == 2);
+    return first == 1 && second == 1;
+}

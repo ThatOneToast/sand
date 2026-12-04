@@ -490,6 +490,13 @@ Use `#[test(setup = seed_world, reload = true)]` to prepare a fixture, reload
 the datapacks, and then check the result. The setup function runs at the same
 world origin as the test and takes no arguments. Test and setup functions
 finish synchronously.
+
+Add `players = 2` to the test attribute and pass `--client PATH` to
+`sand lang test` to connect fixture players before setup. The runner starts
+one copy of the executable per player and supplies `SAND_TEST_HOST`,
+`SAND_TEST_PORT`, `SAND_TEST_PLAYER`, and `SAND_TEST_MINECRAFT`. The client
+must connect using the supplied player name and stay online through the test.
+The runner disconnects the clients before the next test.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share
 the disposable world during one suite, so initialize any State a test relies on.
@@ -577,10 +584,9 @@ environment. For example, save this as `.zed/debug.json`:
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
 paused invocations at that site. Step Over runs to the next instrumented line
 that an invocation reaches. The adapter displays the source location of a
-paused continuation. The Locals scope shows named scalar locals retained in
-one pending continuation at that site. For an entity breakpoint, the adapter
-reads all those values from the same wait marker. Minecraft keeps ticking
-during the debug session.
+paused continuation. When the adapter stops, it captures the named scalar
+locals retained in a pending continuation at that site. The Locals scope keeps
+showing that snapshot while Minecraft ticks.
 
 
 
@@ -2159,6 +2165,10 @@ biome Foothills { carvers: [ShallowCaves] }
 Use `configured_feature` to choose what generates. Use one or more
 `placed_feature` declarations to choose where and how often it generates.
 Add those placements to a biome's generation steps.
+
+Use `disk` to replace selected blocks within a shallow radius, or
+`block_blob` to generate a rounded outcrop on selected support blocks.
+Both accept the same optional block-state properties as `simple_block`.
 
 ```rust,ignore
 configured_feature TrailMarkers {

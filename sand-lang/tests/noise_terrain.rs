@@ -59,6 +59,20 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
         };
         assert_eq!(carver["probability"], 0.4);
         assert_eq!(carver["y"]["max_inclusive"]["absolute"], 16);
+        let (disk, blob) = if version == "26.2" {
+            (
+                resource("worldgen/configured_feature/quartz_deposit")["config"].clone(),
+                resource("worldgen/configured_feature/moss_outcrop")["config"].clone(),
+            )
+        } else {
+            (
+                resource("worldgen/feature/quartz_deposit"),
+                resource("worldgen/feature/moss_outcrop"),
+            )
+        };
+        assert_eq!(disk["target"]["blocks"][0], "minecraft:stone");
+        assert_eq!(disk["radius"], 3);
+        assert_eq!(blob["can_place_on"]["blocks"][0], "minecraft:quartz_block");
         if version == "26.2" {
             assert_eq!(noise["firstOctave"], -7);
             assert_eq!(noise["amplitudes"][1], 0.5);

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub(crate) fn run(
     analysis: &Analysis,
     jar: Option<PathBuf>,
+    client: Option<PathBuf>,
     accept_eula: bool,
     timeout: Duration,
 ) -> Result<()> {
@@ -19,6 +20,14 @@ pub(crate) fn run(
         accept_eula,
         "pass --accept-eula to run the vanilla Minecraft server"
     );
+    ensure!(
+        client.is_some() || analysis.tests.iter().all(|test| test.players == 0),
+        "tests requesting players need a fixture client executable passed with --client"
+    );
+    let client = client
+        .map(std::fs::canonicalize)
+        .transpose()
+        .context("open fixture client executable")?;
     let pack = analysis.compile().map_err(|errors| {
         for error in &errors {
             eprint!("{}", error.render(&analysis.package));
@@ -63,6 +72,19 @@ pub(crate) fn run(
 
     let mut failed = 0;
     for (index, test) in analysis.tests.iter().enumerate() {
+        let mut clients = TestClients::default();
+        if let Some(client) = &client {
+            for player in 1..=test.players {
+                clients.connect(
+                    &mut server,
+                    client,
+                    &path,
+                    &found,
+                    format!("SandTest{}_{player}", index + 1),
+                    timeout,
+                )?;
+            }
+        }
         if let Some(setup) = &test.setup {
             server.send(&format!(
                 "execute in minecraft:overworld positioned 0 80 0 run function {setup}"
@@ -98,6 +120,7 @@ pub(crate) fn run(
             }
             line.ends_with(&done_suffix)
         })?;
+        clients.disconnect(&mut server, timeout)?;
         if completed && passed {
             println!("ok {}", test.name);
         } else {
@@ -133,6 +156,7 @@ pub(crate) fn run(
 }
 
 struct TestServer {
+    port: u16,
     child: Child,
     input: ChildStdin,
     output: Receiver<String>,
@@ -173,6 +197,7 @@ impl TestServer {
             }
         });
         Ok(Self {
+            port,
             child,
             input,
             output,
@@ -273,6 +298,70 @@ impl TestServer {
             std::thread::sleep(Duration::from_millis(25));
         }
         bail!("Minecraft test server did not stop within {timeout:?}");
+    }
+}
+
+#[derive(Default)]
+struct TestClients {
+    children: Vec<(String, Child)>,
+}
+
+impl TestClients {
+    fn connect(
+        &mut self,
+        server: &mut TestServer,
+        client: &Path,
+        root: &Path,
+        version: &str,
+        player: String,
+        timeout: Duration,
+    ) -> Result<()> {
+        let log_path = root.join(format!("{player}.log"));
+        let log = std::fs::File::create(&log_path)?;
+        let child = Command::new(client)
+            .env("SAND_TEST_HOST", Ipv4Addr::LOCALHOST.to_string())
+            .env("SAND_TEST_PORT", server.port.to_string())
+            .env("SAND_TEST_PLAYER", &player)
+            .env("SAND_TEST_MINECRAFT", version)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .with_context(|| format!("launch fixture client for {player}"))?;
+        let joined = format!("{player} joined the game");
+        self.children.push((player, child));
+        server
+            .wait_for(timeout, "fixture player login", |line| {
+                line.ends_with(&joined)
+            })
+            .with_context(|| {
+                let summary = std::fs::read_to_string(&log_path).unwrap_or_default();
+                let tail = summary.lines().rev().take(10).collect::<Vec<_>>();
+                format!(
+                    "fixture client output: {}",
+                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                )
+            })
+    }
+
+    fn disconnect(&mut self, server: &mut TestServer, timeout: Duration) -> Result<()> {
+        for (player, _) in &self.children {
+            server.send(&format!("kick {player}"))?;
+            let left = format!("{player} left the game");
+            server.wait_for(timeout, "fixture player disconnect", |line| {
+                line.ends_with(&left)
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TestClients {
+    fn drop(&mut self) {
+        for (_, child) in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

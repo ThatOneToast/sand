@@ -189,6 +189,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.send("execute as @e[type=minecraft:marker,tag=sand_debugger_probe,limit=1] at @s run function line_debug:entity_run")
                 dap.event("stopped")
                 self.assert_frame(dap, 11)
+                time.sleep(0.25)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
                 if not scopes:
                     raise ValidationFailure("debug adapter", "expected an entity frame scope")

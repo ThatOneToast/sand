@@ -4112,6 +4112,8 @@ impl Cx {
             "weighted_blocks",
             "fill_layer",
             "ore",
+            "disk",
+            "block_blob",
             "no_op",
         ];
         let fields = kinds.into_iter().filter_map(get).collect::<Vec<_>>();
@@ -4196,6 +4198,63 @@ impl Cx {
                 )?;
                 let height = self.data_int(module, file, fields.get("height")?, 0, 4064)? as u32;
                 Some(ConfiguredFeature::fill_layer(id, state, height))
+            }
+            "disk" | "block_blob" => {
+                let disk = field.key.name == "disk";
+                let (block_list, required): (_, &[_]) = if disk {
+                    ("replace", &["block", "replace", "radius", "half_height"])
+                } else {
+                    ("can_place_on", &["block", "can_place_on"])
+                };
+                let fields = self.data_object_fields(
+                    file,
+                    value,
+                    &field.key.name,
+                    required,
+                    &["properties"],
+                )?;
+                let state = self.data_feature_block_state(
+                    module,
+                    file,
+                    fields.get("block")?,
+                    fields.get("properties").copied(),
+                )?;
+                let list = fields.get(block_list)?;
+                let DataValue::Array(entries, _) = list else {
+                    self.error(
+                        "feature",
+                        file,
+                        list.span(),
+                        "expected a nonempty array of blocks",
+                    );
+                    return None;
+                };
+                let blocks = entries
+                    .iter()
+                    .map(|entry| {
+                        let expr = self.data_expr(file, entry, "a block")?;
+                        Some(
+                            self.vanilla_value(module, file, expr, "Block")?
+                                .parse::<sand::ResourceLocation>()
+                                .ok()?
+                                .into(),
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                if disk {
+                    let radius = self.data_int(module, file, fields.get("radius")?, 0, 8)? as u32;
+                    let half_height =
+                        self.data_int(module, file, fields.get("half_height")?, 0, 4)? as u32;
+                    Some(ConfiguredFeature::disk(
+                        id,
+                        state,
+                        blocks,
+                        radius,
+                        half_height,
+                    ))
+                } else {
+                    Some(ConfiguredFeature::block_blob(id, state, blocks))
+                }
             }
             "ore" => {
                 let fields = self.data_object_fields(

@@ -12,6 +12,8 @@ pub struct TestCase {
     pub setup: Option<String>,
     /// Reload the datapacks after setup and before the assertion function.
     pub reload: bool,
+    /// Connected fixture players required for the test.
+    pub players: u8,
     /// Declaration file.
     pub file: FileId,
     /// Declaration name span.
@@ -22,6 +24,7 @@ pub struct TestCase {
 pub(super) struct TestOptions {
     pub(super) setup: Option<DefId>,
     reload: bool,
+    players: u8,
 }
 
 impl Cx {
@@ -73,11 +76,24 @@ impl Cx {
                         "an authored setup function",
                     );
                 }
+                (Some(key), AttrValue::Expr(value))
+                    if key.name == "players" && seen.insert("players") =>
+                {
+                    if let Some(count) =
+                        self.eval_i32(self.defs[def.0].module, file, value, Some(Ty::Number), None)
+                    {
+                        if (1..=4).contains(&count) {
+                            options.players = count as u8;
+                        } else {
+                            self.error("test", file, value.span(), "test players must be in 1..=4");
+                        }
+                    }
+                }
                 _ => self.error(
                     "test",
                     file,
                     arg.span,
-                    "use unique `setup = function` and `reload = true` options",
+                    "use unique `setup = function`, `reload = true`, and `players = count` options",
                 ),
             }
         }
@@ -157,6 +173,7 @@ impl Cx {
                     runner,
                     setup,
                     reload: options.reload,
+                    players: options.players,
                     file: d.file,
                     span: d.name_span,
                 },

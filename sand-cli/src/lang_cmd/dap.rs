@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use sand::advanced::compiler::{Compiler, DimensionDefinition};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -89,7 +89,7 @@ struct Session {
     selected: BTreeSet<usize>,
     releasing: BTreeSet<usize>,
     stopped: Option<usize>,
-    frame: Option<(usize, String)>,
+    frame: Vec<Value>,
     dimensions: Vec<String>,
     stepping: bool,
 }
@@ -219,7 +219,7 @@ impl Session {
             selected: BTreeSet::new(),
             releasing: BTreeSet::new(),
             stopped: None,
-            frame: None,
+            frame: Vec::new(),
             dimensions,
             stepping: false,
         })
@@ -324,7 +324,7 @@ impl Session {
             } else {
                 "step"
             };
-            self.frame = self.pin_frame(id)?;
+            self.frame = self.snapshot_frame(id)?;
             self.stopped = Some(id);
             self.stepping = false;
             self.sync()?;
@@ -340,13 +340,13 @@ impl Session {
         if let Some(id) = self.stopped.take() {
             self.releasing.insert(id);
         }
-        self.frame = None;
+        self.frame.clear();
         self.stepping = stepping;
         self.sync()
     }
 
-    fn pin_frame(&mut self, id: usize) -> Result<Option<(usize, String)>> {
-        for (index, frame) in self.sites[id].frames.iter().enumerate() {
+    fn snapshot_frame(&mut self, id: usize) -> Result<Vec<Value>> {
+        for frame in &self.sites[id].frames {
             if frame.variables.is_empty()
                 || !self
                     .console
@@ -355,72 +355,64 @@ impl Session {
             {
                 continue;
             }
-            if let Some((selector, path)) = frame
-                .query
-                .strip_prefix("data get entity ")
-                .and_then(|query| query.split_once(' '))
-            {
-                // Pin one marker before querying its individual fields. Other
-                // invocations at the same site can enqueue while paused.
-                for dimension in &self.dimensions {
-                    let response = self.console.query(&format!(
-                        "execute in {dimension} run data get entity {selector} UUID"
-                    ))?;
-                    if let Some((_, value)) = data_contents(&response)
-                        && let Some(uuid) = entity_uuid(value)
-                    {
-                        return Ok(Some((
-                            index,
-                            format!("execute in {dimension} run data get entity {uuid} {path}"),
-                        )));
-                    }
-                }
+            let mut queries = Vec::new();
+            if frame.query.starts_with("data get entity ") {
+                queries.extend(
+                    self.dimensions
+                        .iter()
+                        .map(|dimension| format!("execute in {dimension} run {}", frame.query)),
+                );
             } else {
-                return Ok(Some((index, frame.query.clone())));
+                queries.push(frame.query.clone());
+            }
+            for query in queries {
+                let response = self.console.query(&query)?;
+                let Some((_, value)) = data_contents(&response) else {
+                    continue;
+                };
+                let Some(fields) = frame_fields(value) else {
+                    continue;
+                };
+                // Read the whole frame in one command. An armed breakpoint can
+                // replace its wait marker on the next tick.
+                return Ok(frame
+                    .variables
+                    .iter()
+                    .filter_map(|local| {
+                        let raw = fields.get(&local.field)?;
+                        let value = match local.ty {
+                            sand_lang::Ty::Bool if *raw == "0" => "false".into(),
+                            sand_lang::Ty::Bool if *raw == "1" => "true".into(),
+                            sand_lang::Ty::Float => raw.parse::<i32>().map_or_else(
+                                |_| (*raw).to_owned(),
+                                |score| (f64::from(score) / 1000.0).to_string(),
+                            ),
+                            _ => (*raw).to_owned(),
+                        };
+                        Some(json!({ "name": local.name, "value": value, "variablesReference": 0 }))
+                    })
+                    .collect());
             }
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
     fn scopes(&self) -> Value {
-        if self.frame.is_some() {
+        if self.frame.is_empty() {
+            json!({ "scopes": [] })
+        } else {
             json!({ "scopes": [{ "name": "Locals", "presentationHint": "locals",
                 "variablesReference": LOCALS, "expensive": false }] })
-        } else {
-            json!({ "scopes": [] })
         }
     }
 
-    fn variables(&mut self, reference: &Value) -> Result<Value> {
+    fn variables(&self, reference: &Value) -> Result<Value> {
         ensure!(
             reference.as_u64() == Some(u64::from(LOCALS)),
             "unknown variable scope"
         );
-        let site = &self.sites[self.stopped.context("execution is running")?];
-        let Some((index, query)) = &self.frame else {
-            return Ok(json!({ "variables": [] }));
-        };
-        let mut variables = Vec::new();
-        for local in &site.frames[*index].variables {
-            let response = self.console.query(&format!("{query}.f{}", local.field))?;
-            let Some((_, raw)) = data_contents(&response) else {
-                continue;
-            };
-            let value = match local.ty {
-                sand_lang::Ty::Bool => match raw {
-                    "0" => "false".into(),
-                    "1" => "true".into(),
-                    _ => raw.into(),
-                },
-                sand_lang::Ty::Float => raw.parse::<i32>().map_or_else(
-                    |_| raw.into(),
-                    |score| (f64::from(score) / 1000.0).to_string(),
-                ),
-                _ => raw.to_owned(),
-            };
-            variables.push(json!({ "name": local.name, "value": value, "variablesReference": 0 }));
-        }
-        Ok(json!({ "variables": variables }))
+        ensure!(self.stopped.is_some(), "execution is running");
+        Ok(json!({ "variables": self.frame }))
     }
 
     fn stack_trace(&self) -> Value {
@@ -445,27 +437,45 @@ fn data_contents(response: &str) -> Option<(&str, &str)> {
         .or_else(|| response.split_once(" has the following entity data: "))
 }
 
-fn entity_uuid(value: &str) -> Option<String> {
-    let words = value.strip_prefix("[I;")?.strip_suffix(']')?;
-    let mut parts = words
-        .split(',')
-        .map(|word| word.trim().parse::<i32>().ok().map(|word| word as u32));
-    let [head, middle, tail_start, tail_end] = [
-        parts.next()??,
-        parts.next()??,
-        parts.next()??,
-        parts.next()??,
-    ];
-    if parts.next().is_some() {
-        return None;
+// Split the generated frame's top-level entries while preserving Minecraft's
+// display of nested lists, compounds, and quoted strings as the value text.
+fn frame_fields(value: &str) -> Option<BTreeMap<usize, &str>> {
+    let contents = value.strip_prefix('{')?.strip_suffix('}')?;
+    let mut fields = BTreeMap::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (offset, character) in contents
+        .char_indices()
+        .chain(std::iter::once((contents.len(), ',')))
+    {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                if let Some((name, entry)) = contents[start..offset].trim().split_once(':')
+                    && let Some(index) = name.strip_prefix('f').and_then(|index| index.parse().ok())
+                {
+                    fields.insert(index, entry.trim());
+                }
+                start = offset + 1;
+            }
+            _ => {}
+        }
     }
-    Some(format!(
-        "{head:08x}-{:04x}-{:04x}-{:04x}-{:04x}{tail_end:08x}",
-        middle >> 16,
-        middle & 0xffff,
-        tail_start >> 16,
-        tail_start & 0xffff
-    ))
+    (depth == 0 && quote.is_none()).then_some(fields)
 }
 
 impl Drop for Session {
@@ -667,5 +677,22 @@ impl<W: Write> Protocol<W> {
 
     fn event(&mut self, event: &str, body: Value) -> Result<()> {
         self.send(json!({ "type": "event", "event": event, "body": body }))
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::frame_fields;
+
+    #[test]
+    fn keeps_nested_values_and_quoted_separators_in_the_same_frame() {
+        let result =
+            frame_fields(r#"{f0: 7, f1: "a, \"b\"", f2: [{nested: 'x,y'}], f3: [I; 1, 2]}"#)
+                .unwrap();
+        assert_eq!(result[&0], "7");
+        assert_eq!(result[&1], r#""a, \"b\"""#);
+        assert_eq!(result[&2], "[{nested: 'x,y'}]");
+        assert_eq!(result[&3], "[I; 1, 2]");
+        assert!(frame_fields("{f0:[1, 2}").is_none());
     }
 }

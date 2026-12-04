@@ -59,6 +59,74 @@
     {
       "additionalProperties": false,
       "properties": {
+        "block_blob": {
+          "additionalProperties": false,
+          "properties": {
+            "can_place_on": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "state": {
+              "$ref": "defs-BlockState.schema.json"
+            }
+          },
+          "required": [
+            "state",
+            "can_place_on"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "block_blob"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "disk": {
+          "additionalProperties": false,
+          "properties": {
+            "half_height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "radius": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "replace": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "state": {
+              "$ref": "defs-BlockState.schema.json"
+            }
+          },
+          "required": [
+            "state",
+            "replace",
+            "radius",
+            "half_height"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "disk"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "ore": {
           "$ref": "defs-OreConfig.schema.json"
         }

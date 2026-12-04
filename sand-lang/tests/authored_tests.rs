@@ -9,12 +9,13 @@ const SOURCE: &str = include_str!("fixtures/authored_tests.sand");
 fn production_omits_test_entries_and_test_builds_emit_wrappers() {
     let production = analyze_one(SOURCE);
     let prod_pack = compile(&production);
-    assert_eq!(production.tests.len(), 3);
+    assert_eq!(production.tests.len(), 4);
     assert_eq!(
         production.tests[2].setup.as_deref(),
         Some("test_probe:setup_reload")
     );
     assert!(production.tests[2].reload);
+    assert_eq!(production.tests[3].players, 2);
     assert!(
         !prod_pack
             .resources
@@ -46,6 +47,10 @@ fn test_diagnostics_enforce_shape_context_and_runtime_isolation() {
             "plain function",
         ),
         ("#[test] fn invalid() { }", "plain function"),
+        (
+            "#[test(players = 0)] fn invalid() -> bool { return true; }",
+            "test players must be in 1..=4",
+        ),
         (
             "#[test(setup = prepare)] fn invalid() -> bool { return true; } fn prepare(x: number) {}",
             "test setup must be a parameterless server function",

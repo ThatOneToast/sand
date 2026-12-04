@@ -325,7 +325,7 @@ jobs:
             --output "target/vanilla-reload/${{ matrix.version }}/language-events"
           mkdir -p "target/vanilla-reload/${{ matrix.version }}/language-authored-tests"
           target/debug/sand lang test sand-lang/tests/fixtures/authored_tests.sand \
-            --accept-eula --jar "$SAND_SERVER_JAR" 2>&1 \
+            --accept-eula --jar "$SAND_SERVER_JAR" --client scripts/mc_validation/authored_test_client.py 2>&1 \
             | tee "target/vanilla-reload/${{ matrix.version }}/language-authored-tests/results.log"
           python3 scripts/validate_language_collections.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \

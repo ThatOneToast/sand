@@ -75,6 +75,10 @@ pub(super) fn jumps_here(stmt: &Stmt, is_break: bool) -> bool {
         Stmt::Break(_) => is_break,
         Stmt::Continue(_) => !is_break,
         Stmt::If(if_stmt) => if_jumps(if_stmt, is_break),
+        Stmt::LetElse { otherwise, .. } => otherwise
+            .stmts
+            .iter()
+            .any(|stmt| jumps_here(stmt, is_break)),
         Stmt::Match { arms, .. } => arms
             .iter()
             .any(|arm| arm.body.stmts.iter().any(|s| jumps_here(s, is_break))),
@@ -96,6 +100,7 @@ fn block_mentions_return(block: &Block) -> bool {
     block.stmts.iter().any(|stmt| match stmt {
         Stmt::Return { .. } => true,
         Stmt::If(if_stmt) => if_mentions_return(if_stmt),
+        Stmt::LetElse { otherwise, .. } => block_mentions_return(otherwise),
         Stmt::Match { arms, .. } => arms.iter().any(|arm| block_mentions_return(&arm.body)),
         Stmt::While { body, .. }
         | Stmt::Loop { body, .. }
@@ -1776,6 +1781,67 @@ impl Cx {
         body.temp_depth = depth;
     }
 
+    pub(super) fn lower_let_else(
+        &mut self,
+        body: &mut BodyCx,
+        pattern: &MatchPattern,
+        value: &Expr,
+        otherwise: &Block,
+        span: Span,
+        ops: &mut Vec<pc::Operation>,
+    ) {
+        if !otherwise.stmts.iter().any(super::stmt_exits) {
+            self.error(
+                "pattern",
+                body.file,
+                otherwise.span,
+                "the else block must exit with return, break, or continue",
+            );
+            return;
+        }
+        let MatchPattern::Variant { path, fields, .. } = pattern else {
+            unreachable!("let else grammar requires a variant pattern");
+        };
+        let ty = self.type_of(body, value);
+        let Some(discriminant) = self.match_variant(body, ty, path, fields.len()) else {
+            return;
+        };
+        let depth = body.temp_depth;
+        let snapshot = self.temp(body);
+        if self.emit(body, &snapshot, ty, value, ops).is_some() {
+            let tag = self.variant_tag(ty).map_or_else(
+                || snapshot.clone(),
+                |name| super::values::child(&snapshot, name),
+            );
+            // Analyze failure before bringing the success bindings into scope.
+            let failure = self.lower_block(body, otherwise);
+            let bindings = self.match_arm_bindings(body, pattern, ty, span);
+            let end = body.block_ends.last().copied().unwrap_or(span.end);
+            let mut success = Vec::new();
+            self.apply_pattern(
+                body,
+                &bindings,
+                &snapshot,
+                Span::new(span.end, end),
+                &mut success,
+            );
+            ops.push(op_at(
+                pc::Action::Branch {
+                    condition: pc::Condition::Range(pc::ScoreComparison {
+                        score: tag,
+                        min: Some(discriminant),
+                        max: Some(discriminant),
+                    }),
+                    then: success,
+                    otherwise: failure,
+                },
+                body.file,
+                span,
+            ));
+        }
+        body.temp_depth = depth;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn plan_pattern(
         &mut self,
@@ -2033,6 +2099,20 @@ impl Cx {
                 } => {
                     let ty = self.local_declaration_type(&scoped, ty.as_ref(), Some(value));
                     let bindings = self.pattern_locals(&scoped, pattern, ty, *span);
+                    scoped.scopes.last_mut().expect("value block scope").extend(
+                        bindings
+                            .into_iter()
+                            .map(|binding| (binding.name.name, binding.def)),
+                    );
+                }
+                Stmt::LetElse {
+                    pattern,
+                    value,
+                    span,
+                    ..
+                } => {
+                    let ty = self.type_of(&scoped, value);
+                    let bindings = self.match_arm_bindings(&scoped, pattern, ty, *span);
                     scoped.scopes.last_mut().expect("value block scope").extend(
                         bindings
                             .into_iter()

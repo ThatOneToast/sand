@@ -926,6 +926,15 @@ impl Builder<'_> {
                     span: s,
                 }
             }
+            Rule::let_else_stmt => {
+                let mut parts = children(inner);
+                Stmt::LetElse {
+                    pattern: variant_pattern(parts.next().expect("variant pattern")),
+                    value: self.value(parts.next().expect("initial value")),
+                    otherwise: self.block(parts.next().expect("else block")),
+                    span: s,
+                }
+            }
             Rule::let_stmt => {
                 let mut mutable = false;
                 let mut name = None;
@@ -1199,16 +1208,18 @@ fn match_pattern(pair: P<'_>) -> MatchPattern {
         Rule::match_binding => MatchPattern::Binding(value_pattern(
             children(first).next().expect("binding pattern"),
         )),
-        Rule::match_variant => {
-            let span = span(&first);
-            let mut parts = first.into_inner();
-            MatchPattern::Variant {
-                path: path(parts.next().expect("variant path")),
-                fields: parts.map(value_pattern).collect(),
-                span,
-            }
-        }
+        Rule::match_variant => variant_pattern(first),
         _ => MatchPattern::Constants(std::iter::once(first).chain(parts).map(expr).collect()),
+    }
+}
+
+fn variant_pattern(pair: P<'_>) -> MatchPattern {
+    let span = span(&pair);
+    let mut parts = pair.into_inner();
+    MatchPattern::Variant {
+        path: path(parts.next().expect("variant path")),
+        fields: parts.map(value_pattern).collect(),
+        span,
     }
 }
 

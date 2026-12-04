@@ -44,6 +44,14 @@ fn payload_variants_reject_incorrect_construction_and_matching() {
         ),
         ("const NUMBER: number = Choice::None;", "owned value"),
         ("enum Cycle { Here(Cycle) }", "layouts must be finite"),
+        (
+            "fn run() { let Choice::Some(value) = Choice::None else {}; }",
+            "the else block must exit",
+        ),
+        (
+            "fn run() { let Choice::Some(value) = Choice::None else { let copy = value; return; }; }",
+            "cannot find `value`",
+        ),
     ] {
         let source = format!(
             "#![pack(namespace = \"variants\", minecraft = \"26.2\")] enum Choice {{ None, Some(number) }} {source}"

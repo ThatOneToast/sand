@@ -52,6 +52,20 @@ fn get<T>(value: Choice<T>, fallback: T) -> T {
     };
 }
 
+fn unwrap<T>(value: Choice<T>, fallback: T) -> T {
+    let Choice::Some(found) = value else { return fallback; };
+    return found;
+}
+
+fn count_deliveries(values: [Delivery; 3]) -> number {
+    let mut count = 0;
+    for index in 0..3 {
+        let Delivery::Ready(Reading { units }, _) = values[index] else { continue; };
+        count += units;
+    }
+    return count;
+}
+
 fn label(value: Decision<number, string>) -> string {
     return match value {
         Decision::Accept(count) => count.to_string(),
@@ -82,6 +96,9 @@ pub fn run() {
     check(get(choice, "") == "inferred");
     check(get(Depot.choice, 0) == 4);
     check(get(Choice::<number>::None, 23) == 23);
+    check(unwrap(Depot.choice, 0) == 4);
+    check(unwrap(Choice::<number>::None, 23) == 23);
+    check(count_deliveries([result, Delivery::Empty, delivered(3, "added")]) == 10);
     check(label(Decision::Reject("declined")) == "declined");
     check(label(Decision::<number, string>::Accept(3)) == "3");
     Depot.stored = result;

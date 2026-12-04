@@ -161,7 +161,7 @@ hook_phase = @{ ("enter" | "exit" | "tick") ~ !ident_char }
 
 block = { "{" ~ (stmt | bad_stmt)* ~ "}" }
 
-stmt = { outer_doc* ~ (destructure_stmt | let_stmt | return_stmt | continue_stmt | break_stmt | emit_stmt | while_stmt | loop_stmt | match_stmt | if_stmt | for_stmt | macro_stmt | assign_stmt | call_stmt) }
+stmt = { outer_doc* ~ (let_else_stmt | destructure_stmt | let_stmt | return_stmt | continue_stmt | break_stmt | emit_stmt | while_stmt | loop_stmt | match_stmt | if_stmt | for_stmt | macro_stmt | assign_stmt | call_stmt) }
 // Recovery: skip the rest of the line (or up to `;`) without crossing `}`.
 bad_stmt = @{ (!(";" | "\n" | "}") ~ ANY)+ ~ ";"? }
 
@@ -173,6 +173,7 @@ pattern_rest = { ".." }
 array_pattern = { "[" ~ (value_pattern ~ ("," ~ value_pattern)* ~ ","?)? ~ "]" }
 ignore_pattern = { "_" ~ !ident_char }
 binding_pattern = { mut_kw? ~ ident }
+let_else_stmt = { kw_let ~ match_variant ~ "=" ~ expr ~ kw_else ~ block ~ ";" }
 let_stmt      = { kw_let ~ mut_kw? ~ ident ~ (":" ~ ty)? ~ ("=" ~ (value_expr | expr))? ~ ";" }
 // A boolean-valued condition used as a value: `let ok = a > b;`.
 value_expr    = { !";" ~ !(expr ~ ";") ~ cond }

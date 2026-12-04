@@ -636,6 +636,16 @@ fn require_sample(sample: Option<number>) -> Result<number, string> {
 }
 ```
 
+Use `let … else` to bind a single variant's payload for the rest of the block.
+The fallback block must exit through `return`, `break`, or `continue`.
+
+```rust,ignore
+fn sample_or_zero(sample: Option<number>) -> number {
+    let Option::Some(units) = sample else { return 0; };
+    return units;
+}
+```
+
 ## Functions and variables
 
 Functions take typed parameters and may return a value, just like Rust:

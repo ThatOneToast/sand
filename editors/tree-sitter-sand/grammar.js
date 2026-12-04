@@ -238,6 +238,7 @@ module.exports = grammar({
     block: ($) => seq('{', repeat($._statement), '}'),
     _statement: ($) =>
       choice(
+        $.let_else_statement,
         $.destructure_statement,
         $.let_statement,
         $.return_statement,
@@ -262,6 +263,9 @@ module.exports = grammar({
         optional(seq('=', field('value', $._value_or_condition))),
         ';',
       ),
+    let_else_statement: ($) =>
+      seq('let', field('pattern', $.match_variant), '=', field('value', $._expression),
+        'else', field('alternative', $.block), ';'),
     destructure_statement: ($) => seq('let', field('pattern', choice($.record_pattern, $.array_pattern, '_')), optional(seq(':', field('type', $.type))), '=', field('value', $._value_or_condition), ';'),
     _value_pattern: ($) => choice($.record_pattern, $.array_pattern, '_', $.binding_pattern),
     binding_pattern: ($) => seq(optional($.mutable_specifier), field('name', $.identifier)),

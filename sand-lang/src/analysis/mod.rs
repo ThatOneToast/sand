@@ -4890,6 +4890,14 @@ impl Cx {
                 value,
                 span,
             } => self.lower_destructure(body, pattern, ty.as_ref(), value, *span, ops),
+            Stmt::LetElse {
+                pattern,
+                value,
+                otherwise,
+                span,
+            } => {
+                self.lower_let_else(body, pattern, value, otherwise, *span, ops);
+            }
             Stmt::Return { value, span } => self.lower_return(body, value.as_ref(), *span, ops),
             Stmt::Match { value, arms, span } => self.lower_match(body, value, arms, *span, ops),
             Stmt::Continue(span) => self.lower_jump(body, false, *span, ops),
@@ -5986,6 +5994,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
     match stmt {
         Stmt::Destructure { span, .. }
         | Stmt::Let { span, .. }
+        | Stmt::LetElse { span, .. }
         | Stmt::Return { span, .. }
         | Stmt::Continue(span)
         | Stmt::Break(span)

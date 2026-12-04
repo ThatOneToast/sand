@@ -737,6 +737,13 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Bind the payload of one variant, or leave the enclosing scope.
+    LetElse {
+        pattern: MatchPattern,
+        value: Expr,
+        otherwise: Block,
+        span: Span,
+    },
     /// `return;` or `return value;`.
     Return {
         /// Returned value.

@@ -4563,9 +4563,9 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(entries.len(), 1316);
+        assert!(show(catalog, "sand::advanced::compiler::ArchetypeBinding").is_ok());
+        assert!(show(catalog, "sand::advanced::compiler::NoiseTerrain").is_ok());
         for member in [
-            "ArchetypeBinding",
-            "NoiseTerrain",
             "CaptureEntity",
             "CaptureEntity::relation",
             "WithEntity",

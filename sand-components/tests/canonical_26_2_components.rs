@@ -1047,19 +1047,19 @@ fn canonical_26_2_worldgen_biome_references_configured_carver() {
         id("worldgen/biome/scorched_wastes"),
         BiomeEffects::new(0xC0D8FF, 0x3F76E4, 0x050533, 0x78A7FF),
     )
-    .carver_step(CarvingStep::Air, carver.id())
     .carver_step(
         CarvingStep::Liquid,
         ConfiguredCarverId::minecraft("underwater_cave").unwrap(),
-    );
+    )
+    .carver_step(CarvingStep::Air, carver.id());
 
     assert!(biome.validate().is_ok());
     assert_eq!(
         biome.to_json()["carvers"],
-        serde_json::json!({
-            "air": ["canon:worldgen/configured_carver/scorched_cave"],
-            "liquid": ["minecraft:underwater_cave"],
-        })
+        serde_json::json!([
+            "canon:worldgen/configured_carver/scorched_cave",
+            "minecraft:underwater_cave"
+        ])
     );
 }
 

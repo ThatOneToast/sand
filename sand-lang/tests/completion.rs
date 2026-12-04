@@ -385,8 +385,14 @@ fn data_declarations_offer_only_remaining_valid_fields() {
             "weighted_blocks",
             "fill_layer",
             "ore",
+            "disk",
+            "block_blob",
             "no_op",
         ],
+    );
+    exactly(
+        "configured_carver ShallowCaves { probability: 0.15,\n    |\n}",
+        &["min_y", "max_y"],
     );
     exactly(
         "placed_feature Surface {\n    |\n}",
@@ -466,6 +472,7 @@ fn data_declarations_offer_only_remaining_valid_fields() {
             "biome",
             "biome_source",
             "biomes",
+            "climate_biomes",
             "type",
             "structures",
         ],
@@ -503,6 +510,7 @@ fn data_declarations_offer_only_remaining_valid_fields() {
             "foliage_color",
             "spawners",
             "spawn_costs",
+            "carvers",
             "features",
         ],
     );

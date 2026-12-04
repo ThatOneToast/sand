@@ -900,8 +900,8 @@ impl Biome {
     }
 
     /// References a configured carver by typed ID under the given carving
-    /// step (`air` or `liquid`), preserving vanilla's step-grouped map/array
-    /// shape (`{"air": [...], "liquid": [...]}`).
+    /// step (`air` or `liquid`). The native list places air entries before
+    /// liquid entries and preserves insertion order within each step.
     ///
     /// Author the referenced carver with
     /// [`ConfiguredCarver`](crate::worldgen::ConfiguredCarver) and pass

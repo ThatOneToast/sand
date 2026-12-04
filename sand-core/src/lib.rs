@@ -786,6 +786,6 @@ pub mod block_states {
 }
 
 pub use sand_components::worldgen::generator::{
-    BiomeSource, FlatGenerator, FlatLayer, Generator, NoiseGenerator, NoiseSettingsRef,
-    VanillaNoiseSettings,
+    BiomeSource, ClimateBiome, FlatGenerator, FlatLayer, Generator, NoiseGenerator,
+    NoiseSettingsRef, VanillaNoiseSettings,
 };

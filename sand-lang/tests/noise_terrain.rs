@@ -28,6 +28,13 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
             resource("dimension/hills")["generator"]["settings"],
             "noise_terrain:quartz_hills"
         );
+        let climate = &resource("dimension/climate_hills")["generator"]["biome_source"];
+        assert_eq!(climate["type"], "minecraft:multi_noise");
+        assert_eq!(climate["biomes"][1]["biome"], "noise_terrain:quartz_grove");
+        assert_eq!(
+            climate["biomes"][1]["parameters"]["temperature"],
+            serde_json::json!([0.0, 2.0])
+        );
         if version == "26.2" {
             assert_eq!(noise["firstOctave"], -7);
             assert_eq!(noise["amplitudes"][1], 0.5);
@@ -72,6 +79,16 @@ fn reports_invalid_terrain_and_density_at_the_declaration() {
             "has no field `typo`",
         ),
         ("min: -0.1", "imin: -0.1", "needs `min`"),
+        (
+            "temperature: [0, 2]",
+            "temperature: [2, 0]",
+            "ordered endpoints",
+        ),
+        (
+            "temperature: -1",
+            "offset: 2",
+            "climate offset must be in 0..=1",
+        ),
         (
             "        GentleRipple,",
             "        Ground,",

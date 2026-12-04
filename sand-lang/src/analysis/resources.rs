@@ -1261,18 +1261,20 @@ impl Cx {
             }
             DataKind::Dimension => {
                 let checkerboard = get("biomes");
+                let climate = get("climate_biomes");
                 let scale = get("biome_scale");
                 let standard_biomes = get("biome_source");
-                if let Some(field) = standard_biomes
+                if let Some(field) = standard_biomes.or(climate)
                     && (get("noise_settings").is_none()
                         || get("biome").is_some()
-                        || checkerboard.is_some())
+                        || checkerboard.is_some()
+                        || (standard_biomes.is_some() && climate.is_some()))
                 {
                     self.error(
                         "dimension",
                         file,
                         field.key.span,
-                        "a vanilla biome source requires noise settings and excludes fixed or checkerboard biomes",
+                        "vanilla and climate biome sources require noise settings and exclude other biome sources",
                     );
                     return;
                 }
@@ -1363,6 +1365,12 @@ impl Cx {
                                     &field.value,
                                     "biome source",
                                 )
+                            else {
+                                return;
+                            };
+                            source
+                        } else if let Some(field) = climate {
+                            let Some(source) = self.data_climate_biomes(module, file, &field.value)
                             else {
                                 return;
                             };
@@ -4840,6 +4848,118 @@ impl Cx {
             None => 2,
         };
         Some(sand::component::BiomeSource::Checkerboard { biomes, scale })
+    }
+
+    fn data_climate_biomes(
+        &mut self,
+        module: ModuleId,
+        file: FileId,
+        value: &DataValue,
+    ) -> Option<sand::component::BiomeSource> {
+        let DataValue::Array(entries, _) = value else {
+            self.error(
+                "dimension",
+                file,
+                value.span(),
+                "expected an array of climate biomes",
+            );
+            return None;
+        };
+        if entries.is_empty() {
+            self.error(
+                "dimension",
+                file,
+                value.span(),
+                "climate biome list must not be empty",
+            );
+            return None;
+        }
+        let entries = entries
+            .iter()
+            .map(|entry| {
+                let fields = self.data_object_fields(
+                    file,
+                    entry,
+                    "climate biome",
+                    &["biome"],
+                    &[
+                        "temperature",
+                        "humidity",
+                        "continentalness",
+                        "erosion",
+                        "depth",
+                        "weirdness",
+                        "offset",
+                    ],
+                )?;
+                let biome = self.data_expr(file, fields.get("biome")?, "a biome")?;
+                let biome = self
+                    .vanilla_value(module, file, biome, "Biome")?
+                    .parse::<sand::ResourceLocation>()
+                    .ok()?
+                    .into();
+                let offset = if let Some(value) = fields.get("offset") {
+                    let offset = self.data_biome_number(module, file, value)?;
+                    if !(0.0..=1.0).contains(&offset) {
+                        self.error(
+                            "dimension",
+                            file,
+                            value.span(),
+                            "climate offset must be in 0..=1",
+                        );
+                        return None;
+                    }
+                    offset
+                } else {
+                    0.0
+                };
+                let mut range = |axis| {
+                    let Some(value) = fields.get(axis) else {
+                        return Some([-2.0, 2.0]);
+                    };
+                    let (min, max) = match value {
+                        DataValue::Array(values, _) if values.len() == 2 => (
+                            self.data_biome_number(module, file, &values[0])?,
+                            self.data_biome_number(module, file, &values[1])?,
+                        ),
+                        DataValue::Expr(_) => {
+                            let point = self.data_biome_number(module, file, value)?;
+                            (point, point)
+                        }
+                        _ => {
+                            self.error(
+                                "dimension",
+                                file,
+                                value.span(),
+                                "expected a climate point or [minimum, maximum]",
+                            );
+                            return None;
+                        }
+                    };
+                    if !(min >= -2.0 && max <= 2.0 && min <= max) {
+                        self.error(
+                            "dimension",
+                            file,
+                            value.span(),
+                            "climate ranges must be ordered endpoints in -2..=2",
+                        );
+                        return None;
+                    }
+                    Some([min, max])
+                };
+                Some(sand::component::ClimateBiome {
+                    biome,
+                    temperature: range("temperature")?,
+                    humidity: range("humidity")?,
+                    continentalness: range("continentalness")?,
+                    erosion: range("erosion")?,
+                    depth: range("depth")?,
+                    weirdness: range("weirdness")?,
+                    offset,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(sand::component::BiomeSource::Climate(entries))
     }
 
     fn data_flat_layers(

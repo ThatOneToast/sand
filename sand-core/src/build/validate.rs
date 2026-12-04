@@ -152,10 +152,13 @@ pub(crate) fn validate(build: &SandBuild) -> Result<(), Vec<BuildDiagnostic>> {
                     }
                 }
                 Generator::Noise(noise) => {
-                    let biomes: &[sand_components::BiomeId] = match &noise.source {
-                        BiomeSource::Fixed(biome) => std::slice::from_ref(biome),
-                        BiomeSource::Checkerboard { biomes, .. } => biomes,
-                        BiomeSource::Vanilla | BiomeSource::Raw(_) => &[],
+                    let biomes: Vec<&sand_components::BiomeId> = match &noise.source {
+                        BiomeSource::Fixed(biome) => vec![biome],
+                        BiomeSource::Checkerboard { biomes, .. } => biomes.iter().collect(),
+                        BiomeSource::Climate(entries) => {
+                            entries.iter().map(|entry| &entry.biome).collect()
+                        }
+                        BiomeSource::Vanilla | BiomeSource::Raw(_) => Vec::new(),
                     };
                     for biome in biomes {
                         let location = biome.as_resource_location();

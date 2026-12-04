@@ -1924,6 +1924,22 @@ dimension Tiles {
 }
 ```
 
+Use `climate_biomes` to match the noise router's sampled climate values.
+Each entry names a biome and can specify a point or ordered range for
+`temperature`, `humidity`, `continentalness`, `erosion`, `depth`, or
+`weirdness`. Omitted ranges cover `-2..=2`. The optional `offset`
+adds a distance cost from `0..=1` and defaults to zero.
+
+```rust,ignore
+dimension Regional {
+    noise_settings: "minecraft:overworld",
+    climate_biomes: [
+        { biome: Biome::SnowyPlains, temperature: [-2, 0] },
+        { biome: Biome::Desert, temperature: [0, 2] },
+    ],
+}
+```
+
 ### Custom dimension rules
 
 Declare `dimension_type` to control a world's height, lighting, coordinate

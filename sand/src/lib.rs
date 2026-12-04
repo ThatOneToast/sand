@@ -357,16 +357,16 @@ pub mod component {
     pub use sand_components::{
         BannerPattern, Biome, BiomeAdditionsSound, BiomeAmbientSounds, BiomeEffects,
         BiomeMoodSound, BiomeSource, CarverFloatRange, CarvingStep, CaveCarverConfig,
-        ChatDecoration, ChatDecorationParameter, ChatStyle, ChatType, ConfiguredCarver,
-        ConfiguredFeature, CustomData, DamageEffects, DamageScaling, DamageType, DeathMessageType,
-        DensityFunction, DensityFunctionBinaryOp, DensityFunctionExpr, DensityFunctionUnaryOp,
-        Dimension, DimensionType, EnchantmentEntry, FlatGenerator, FlatLayer, Generator,
-        Instrument, IntoItemStack, ItemComponent, ItemStackComponents, JukeboxSong, LootText,
-        MonsterSpawnLightLevel, Noise, NoiseGenerator, NoiseSettingsRef, OreConfig, OreTarget,
-        PlacedFeature, PlacementModifier, PotionContents, RawComponent, RawJson, RawSnbt, Result,
-        RuleTest, SandError, SoundEventDefinition, SpawnCondition, SpawnCost, StatusEffectInstance,
-        StructureTemplate, SuspiciousStewEffect, TagEntry, TagRegistry, TemperatureModifier,
-        TypedTag, VanillaNoiseSettings, WrittenBook,
+        ChatDecoration, ChatDecorationParameter, ChatStyle, ChatType, ClimateBiome,
+        ConfiguredCarver, ConfiguredFeature, CustomData, DamageEffects, DamageScaling, DamageType,
+        DeathMessageType, DensityFunction, DensityFunctionBinaryOp, DensityFunctionExpr,
+        DensityFunctionUnaryOp, Dimension, DimensionType, EnchantmentEntry, FlatGenerator,
+        FlatLayer, Generator, Instrument, IntoItemStack, ItemComponent, ItemStackComponents,
+        JukeboxSong, LootText, MonsterSpawnLightLevel, Noise, NoiseGenerator, NoiseSettingsRef,
+        OreConfig, OreTarget, PlacedFeature, PlacementModifier, PotionContents, RawComponent,
+        RawJson, RawSnbt, Result, RuleTest, SandError, SoundEventDefinition, SpawnCondition,
+        SpawnCost, StatusEffectInstance, StructureTemplate, SuspiciousStewEffect, TagEntry,
+        TagRegistry, TemperatureModifier, TypedTag, VanillaNoiseSettings, WrittenBook,
     };
     pub use sand_core::components::*;
 }
@@ -555,11 +555,11 @@ pub use sand_core::vfx;
 )]
 pub mod build {
     pub use sand_core::build::{
-        BiomeSource, BuildContext, BuildDiagnostic, BuildProfile, Difficulty, Dimension,
-        DimensionSlot, DimensionType, Dimensions, FlatGenerator, FlatLayer, GameRuleSetting,
-        Generator, NoiseGenerator, NoiseSettingsRef, SandBuild, Seed, ServerConfig, Spawn,
-        SpawnPlatform, TimeConfig, VanillaNoiseSettings, WeatherConfig, World, WorldBorder,
-        WorldPreset, WorldResetPolicy, WorldResource, lower_world, run_and_print,
+        BiomeSource, BuildContext, BuildDiagnostic, BuildProfile, ClimateBiome, Difficulty,
+        Dimension, DimensionSlot, DimensionType, Dimensions, FlatGenerator, FlatLayer,
+        GameRuleSetting, Generator, NoiseGenerator, NoiseSettingsRef, SandBuild, Seed,
+        ServerConfig, Spawn, SpawnPlatform, TimeConfig, VanillaNoiseSettings, WeatherConfig, World,
+        WorldBorder, WorldPreset, WorldResetPolicy, WorldResource, lower_world, run_and_print,
     };
 }
 

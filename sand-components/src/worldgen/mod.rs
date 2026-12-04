@@ -46,6 +46,6 @@ pub use structure_set::{
 pub use template_pool::{PoolElement, PoolEntry, ProcessorsRef, Projection, TemplatePool};
 
 pub use generator::{
-    BiomeSource, FlatGenerator, FlatLayer, Generator, NoiseGenerator, NoiseSettingsRef,
-    VanillaNoiseSettings,
+    BiomeSource, ClimateBiome, FlatGenerator, FlatLayer, Generator, NoiseGenerator,
+    NoiseSettingsRef, VanillaNoiseSettings,
 };

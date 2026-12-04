@@ -231,6 +231,6 @@ pub use worldgen::{
 pub mod pack_metadata;
 
 pub use worldgen::generator::{
-    BiomeSource, FlatGenerator, FlatLayer, Generator, NoiseGenerator, NoiseSettingsRef,
-    VanillaNoiseSettings,
+    BiomeSource, ClimateBiome, FlatGenerator, FlatLayer, Generator, NoiseGenerator,
+    NoiseSettingsRef, VanillaNoiseSettings,
 };

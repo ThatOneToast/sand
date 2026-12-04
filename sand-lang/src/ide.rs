@@ -2549,7 +2549,10 @@ fn data_completions(
                 }
                 match f.name {
                     "layers" | "structures" => {
-                        !used("noise_settings") && !used("biomes") && !used("biome_source")
+                        !used("noise_settings")
+                            && !used("biomes")
+                            && !used("biome_source")
+                            && !used("climate_biomes")
                     }
                     "noise_settings" => !used("layers") && !used("structures"),
                     "biomes" => {
@@ -2557,12 +2560,21 @@ fn data_completions(
                             && !used("structures")
                             && !used("biome")
                             && !used("biome_source")
+                            && !used("climate_biomes")
                     }
-                    "biome_source" => {
-                        !used("layers") && !used("structures") && !used("biome") && !used("biomes")
+                    "biome_source" | "climate_biomes" => {
+                        !used("layers")
+                            && !used("structures")
+                            && !used("biome")
+                            && !used("biomes")
+                            && !used(if f.name == "biome_source" {
+                                "climate_biomes"
+                            } else {
+                                "biome_source"
+                            })
                     }
                     "biome_scale" => used("biomes"),
-                    "biome" => !used("biomes") && !used("biome_source"),
+                    "biome" => !used("biomes") && !used("biome_source") && !used("climate_biomes"),
                     _ => true,
                 }
             })

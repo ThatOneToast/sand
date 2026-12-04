@@ -22,3 +22,13 @@ terrain QuartzHills {
 }
 
 dimension Hills { biome: Biome::Plains, noise_settings: QuartzHills }
+
+biome QuartzGrove {}
+
+dimension ClimateHills {
+    noise_settings: QuartzHills,
+    climate_biomes: [
+        { biome: Biome::Desert, temperature: -1 },
+        { biome: QuartzGrove, temperature: [0, 2] },
+    ],
+}

@@ -45,8 +45,8 @@ pub use context::BuildContext;
 pub use dimension::{Dimension, DimensionSlot, DimensionType, Dimensions};
 pub use gamerule::GameRuleSetting;
 pub use generator::{
-    BiomeSource, FlatGenerator, FlatLayer, Generator, NoiseGenerator, NoiseSettingsRef,
-    VanillaNoiseSettings,
+    BiomeSource, ClimateBiome, FlatGenerator, FlatLayer, Generator, NoiseGenerator,
+    NoiseSettingsRef, VanillaNoiseSettings,
 };
 pub use profile::BuildProfile;
 pub use resources::{WorldResource, lower as lower_world};

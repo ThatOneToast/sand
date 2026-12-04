@@ -15,6 +15,9 @@ class TerrainHarness(WorldGameplayHarness):
         self.load_test_chunk(dimension)
         self.check("TERRAIN_SOLID", f"in {dimension} if block 0 10 0 minecraft:quartz_block")
         self.check("TERRAIN_SKY", f"in {dimension} if block 0 48 0 minecraft:air")
+        climate = "noise_terrain:climate_hills"
+        self.load_test_chunk(climate)
+        self.check("CLIMATE_BIOME", f"in {climate} if biome 0 10 0 noise_terrain:quartz_grove")
 
 
 def main():

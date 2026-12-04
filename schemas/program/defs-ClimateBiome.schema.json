@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A biome and its six-dimensional climate ranges for multi-noise placement.",
+  "properties": {
+    "biome": {
+      "description": "Biome selected when this climate entry is closest to the sampled point.",
+      "type": "string"
+    },
+    "continentalness": {
+      "description": "Continentalness noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "depth": {
+      "description": "Depth noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "erosion": {
+      "description": "Erosion noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "humidity": {
+      "description": "Humidity noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "offset": {
+      "description": "Added distance cost in `0..=1`.",
+      "format": "float",
+      "type": "number"
+    },
+    "temperature": {
+      "description": "Temperature noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "weirdness": {
+      "description": "Weirdness noise range.",
+      "items": {
+        "format": "float",
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    }
+  },
+  "required": [
+    "biome",
+    "temperature",
+    "humidity",
+    "continentalness",
+    "erosion",
+    "depth",
+    "weirdness",
+    "offset"
+  ],
+  "type": "object"
+}

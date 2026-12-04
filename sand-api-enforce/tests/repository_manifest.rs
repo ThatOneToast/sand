@@ -89,14 +89,14 @@ fn repository_surface_manifest_records_the_audited_pending_baseline() {
         [
             (
                 "placeholder-codegen",
-                6_279,
+                6_290,
                 0,
                 "api-surface-baseline-placeholder.txt".to_owned(),
             ),
-            ("26.2", 12_593, 0, "api-surface-baseline.txt".to_owned(),),
+            ("26.2", 12_604, 0, "api-surface-baseline.txt".to_owned(),),
             (
                 "26.3",
-                12_855,
+                12_866,
                 0,
                 "api-surface-baseline-26.3.txt".to_owned(),
             ),

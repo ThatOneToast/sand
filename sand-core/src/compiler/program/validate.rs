@@ -2105,6 +2105,16 @@ pub(super) fn validate(
                                 }
                             }
                         }
+                        sand_components::BiomeSource::Climate(entries) => {
+                            for (index, entry) in entries.iter().enumerate() {
+                                if let Some(error) = check_biome(&entry.biome) {
+                                    push(
+                                        format!("{ptr}/biome_source/climate/{index}/biome"),
+                                        error,
+                                    );
+                                }
+                            }
+                        }
                         sand_components::BiomeSource::Vanilla => {}
                         sand_components::BiomeSource::Raw(_) => push(
                             format!("{ptr}/biome_source"),

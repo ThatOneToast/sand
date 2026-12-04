@@ -4295,6 +4295,14 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
     ),
     f(
         "dimension",
+        "climate_biomes",
+        FieldKind::ResourceId,
+        false,
+        "Choose biomes using numeric climate points or ranges.",
+        "[{ biome: Biome::${1:Plains}, temperature: [-1, 0] }]",
+    ),
+    f(
+        "dimension",
         "biome_scale",
         FieldKind::Number,
         false,

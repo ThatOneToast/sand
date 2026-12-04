@@ -51,6 +51,22 @@
         "checkerboard"
       ],
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Choose the biome whose parameter ranges best match the sampled climate.",
+      "properties": {
+        "climate": {
+          "items": {
+            "$ref": "defs-ClimateBiome.schema.json"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "climate"
+      ],
+      "type": "object"
     }
   ]
 }

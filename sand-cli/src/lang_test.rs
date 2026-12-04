@@ -180,7 +180,9 @@ impl TestServer {
         std::fs::write(
             root.join("server.properties"),
             format!(
-                "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\n                 level-type=minecraft:flat\ngenerate-structures=false\nview-distance=2\n                 simulation-distance=2\npause-when-empty-seconds=0\n"
+                "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n\
+                 level-type=minecraft:flat\ngenerate-structures=false\nview-distance=2\n\
+                 simulation-distance=2\npause-when-empty-seconds=0\n"
             ),
         )?;
         drop(socket);

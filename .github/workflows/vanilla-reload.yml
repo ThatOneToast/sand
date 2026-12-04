@@ -323,16 +323,25 @@ jobs:
           python3 scripts/validate_language_events.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-events"
-          mkdir -p "target/vanilla-reload/${{ matrix.version }}/language-authored-tests"
-          target/debug/sand lang test sand-lang/tests/fixtures/authored_tests.sand \
-            --accept-eula --jar "$SAND_SERVER_JAR" --client scripts/mc_validation/authored_test_client.py 2>&1 \
-            | tee "target/vanilla-reload/${{ matrix.version }}/language-authored-tests/results.log"
           python3 scripts/validate_language_collections.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-collections-library"
           python3 scripts/validate_language_values.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-values"
+
+      - name: Run authored Sand tests
+        if: matrix.version == '26.2' || matrix.version == '26.3'
+        env:
+          SAND_TEST_TARGET: ${{ matrix.version }}
+        run: |
+          cargo build -p sand-cli
+          output="target/vanilla-reload/$SAND_TEST_TARGET/language-authored-tests"
+          mkdir -p "$output"
+          sed "1s/\"26\\.2\"/\"$SAND_TEST_TARGET\"/" sand-lang/tests/fixtures/authored_tests.sand > "$output/pack.sand"
+          target/debug/sand lang test "$output/pack.sand" \
+            --accept-eula --jar "$SAND_SERVER_JAR" --client scripts/mc_validation/authored_test_client.py 2>&1 \
+            | tee "$output/results.log"
 
       - name: Validate authored terrain
         if: matrix.version == '26.2' || matrix.version == '26.3'

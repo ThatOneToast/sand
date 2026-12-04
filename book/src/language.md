@@ -472,6 +472,11 @@ fn doubles_numbers() -> bool {
 
 Run `sand lang test --list` to discover tests or
 `sand lang test --accept-eula` to run them in a disposable vanilla world.
+
+Use `#[test(setup = seed_world, reload = true)]` to prepare a fixture, reload
+the datapacks, and then check the result. The setup function runs at the same
+world origin as the test and takes no arguments. Test and setup functions
+finish synchronously.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share
 the disposable world during one suite, so initialize any State a test relies on.
@@ -2875,8 +2880,20 @@ It accepts the same filters and predicate guard as `#[on(...)]`.
 A `within` window of one tick covers the current cycle. Larger windows also
 cover the previous ticks while that player is online. A repeated occurrence
 renews its own window. Each player has a separate history. Composed events
-have no payload and dispatch automatically. Emissions from a composition's
-handler are picked up in the next cycle.
+dispatch automatically. Emissions from a composition's handler are picked up
+in the next cycle.
+
+A single-parent `#[after(Event)]` can forward the parent's payload. Declare
+the same types in the same order. The composed event receives the last payload
+emitted by that player before the cycle snapshots occurrences. Multi-parent
+compositions consume occurrences alone.
+
+```rust,ignore
+event Delivered(code: number, label: string);
+
+#[after(Delivered)]
+event Accepted(code: number, label: string);
+```
 
 ## How Sand compiles
 

@@ -16,6 +16,12 @@ fn authored_event_cycles_compile_to_portable_player_state_and_dispatch() {
         .find(|state| state.id.path() == "sand.event_cycles")
         .unwrap();
     assert_eq!(cycle.scope, "player");
+    assert!(
+        cycle
+            .data_fields
+            .iter()
+            .any(|field| field.name.contains("payload_pending"))
+    );
     let emitted = function(&pack, "event_composition/function/sand_event/opened");
     assert!(emitted.contains("scoreboard players set @s"));
     assert_eq!(program.modules[0].events.len(), 1);
@@ -45,6 +51,11 @@ fn event_composition_rejects_cycles_payloads_and_manual_dispatch() {
             "event Both;",
             "event Both(value: number);",
             "cannot declare a payload",
+        ),
+        (
+            "event Accepted(parcel: Parcel);",
+            "event Accepted(parcel: string);",
+            "payload must match its parent types and order",
         ),
         (
             "emit Opened();",

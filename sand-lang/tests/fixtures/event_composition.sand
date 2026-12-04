@@ -6,11 +6,30 @@ player state Result {
     nested: number,
     recent: number,
     native_hits: number,
+    parcels: number,
+    label: string,
+    code: number,
 }
 
 event Opened;
 event Crossed;
 event Finished;
+
+struct Parcel { label: string, codes: Vec<number> }
+event Delivered(parcel: Parcel);
+
+#[after(Delivered)]
+event Accepted(parcel: Parcel);
+
+#[after(Accepted)]
+event Recorded(parcel: Parcel);
+
+#[on(Recorded)]
+fn record_parcel(parcel: Parcel) {
+    Result.parcels += 1;
+    Result.label = parcel.label;
+    Result.code = parcel.codes[0];
+}
 
 advancement RouteBadge { criteria: { paper: { inventory_item: Item::Paper } } }
 
@@ -70,4 +89,23 @@ pub fn native_hit() {
 
 pub fn native_miss() {
     if Result.native_hits == 0 { raw!("say __SAND_EVENT_NATIVE_MISS__"); }
+}
+
+pub fn parcel_a() {
+    emit Delivered(Parcel { label: "old", codes: [1] });
+    emit Delivered(Parcel { label: "alpha", codes: [24] });
+}
+
+pub fn parcel_b() { emit Delivered(Parcel { label: "beta", codes: [48] }); }
+
+pub fn check_parcel_a() {
+    if Result.parcels == 1 && Result.label == "alpha" && Result.code == 24 {
+        raw!("say __SAND_EVENT_CHECK_PARCEL_A__");
+    }
+}
+
+pub fn check_parcel_b() {
+    if Result.parcels == 1 && Result.label == "beta" && Result.code == 48 {
+        raw!("say __SAND_EVENT_CHECK_PARCEL_B__");
+    }
 }

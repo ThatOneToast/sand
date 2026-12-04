@@ -63,6 +63,14 @@ pub(crate) fn run(
 
     let mut failed = 0;
     for (index, test) in analysis.tests.iter().enumerate() {
+        if let Some(setup) = &test.setup {
+            server.send(&format!(
+                "execute in minecraft:overworld positioned 0 80 0 run function {setup}"
+            ))?;
+        }
+        if test.reload {
+            server.reload(timeout)?;
+        }
         let pass = format!(" __SAND_TEST_{index}_PASS__");
         let fail = format!(" __SAND_TEST_{index}_FAIL__");
         let done = format!("__SAND_TEST_{index}_DONE__");
@@ -229,6 +237,26 @@ impl TestServer {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    fn reload(&mut self, timeout: Duration) -> Result<()> {
+        self.send("reload")?;
+        self.send("say __SAND_TEST_RELOADED__")?;
+        self.wait_for(timeout, "datapack reload start", |line| {
+            line.contains("Reloading!") || line.contains("Reloading resources")
+        })?;
+        let mut error = false;
+        self.wait_for(timeout, "datapack reload completion", |line| {
+            error |= line.contains("Could not load")
+                || line.contains("Failed to load")
+                || line.contains("/ERROR]");
+            line.ends_with(" __SAND_TEST_RELOADED__")
+        })?;
+        ensure!(
+            !error,
+            "Minecraft reported a datapack error during test reload"
+        );
+        Ok(())
     }
 
     fn stop(&mut self, timeout: Duration) -> Result<()> {

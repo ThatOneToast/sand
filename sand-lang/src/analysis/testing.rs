@@ -8,10 +8,20 @@ pub struct TestCase {
     pub name: String,
     /// Generated server-context wrapper, present in test builds only.
     pub runner: String,
+    /// Optional authored setup executed before the assertion function.
+    pub setup: Option<String>,
+    /// Reload the datapacks after setup and before the assertion function.
+    pub reload: bool,
     /// Declaration file.
     pub file: FileId,
     /// Declaration name span.
     pub span: Span,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct TestOptions {
+    pub(super) setup: Option<DefId>,
+    reload: bool,
 }
 
 impl Cx {
@@ -20,12 +30,12 @@ impl Cx {
             return;
         };
         let file = self.defs[def.0].file;
-        if item.attrs.len() != 1 || !attribute.args.is_empty() {
+        if item.attrs.len() != 1 {
             self.error(
                 "test",
                 file,
                 attribute.span,
-                "`#[test]` takes no arguments or other function attributes",
+                "`#[test]` cannot be combined with other function attributes",
             );
         }
         if !function.params.is_empty()
@@ -44,16 +54,43 @@ impl Cx {
                 "a test must be a plain function with signature `fn name() -> bool`",
             );
         }
-        self.test_functions.insert(def);
+        let mut options = TestOptions::default();
+        let mut seen = BTreeSet::new();
+        for arg in &attribute.args {
+            match (&arg.key, &arg.value) {
+                (Some(key), AttrValue::Expr(Expr::Bool(reload, _)))
+                    if key.name == "reload" && seen.insert("reload") =>
+                {
+                    options.reload = *reload;
+                }
+                (Some(key), AttrValue::Expr(Expr::Path(path)))
+                    if key.name == "setup" && seen.insert("setup") =>
+                {
+                    options.setup = self.expect_path(
+                        self.defs[def.0].module,
+                        path,
+                        &[DefKind::Function],
+                        "an authored setup function",
+                    );
+                }
+                _ => self.error(
+                    "test",
+                    file,
+                    arg.span,
+                    "use unique `setup = function` and `reload = true` options",
+                ),
+            }
+        }
+        self.test_functions.insert(def, options);
     }
 
     pub(super) fn discover_tests(&mut self, lowerer: &Lowering) {
         for (owner, facts) in &lowerer.facts {
-            if self.test_functions.contains(owner) {
+            if self.test_functions.contains_key(owner) {
                 continue;
             }
             for (callee, span) in facts.all_calls.iter().chain(&facts.schedules) {
-                if self.test_functions.contains(callee) {
+                if self.test_functions.contains_key(callee) {
                     self.error(
                         "test",
                         facts.file,
@@ -63,7 +100,7 @@ impl Cx {
                 }
             }
         }
-        for def in self.test_functions.clone() {
+        for (def, options) in self.test_functions.clone() {
             let d = self.defs[def.0].clone();
             if !matches!(
                 d.info,
@@ -79,6 +116,34 @@ impl Cx {
                     "a test must run without a player or entity executor",
                 );
             }
+            let setup = options.setup.and_then(|setup| {
+                let setup_def = &self.defs[setup.0];
+                if self.test_functions.contains_key(&setup)
+                    || !matches!(
+                        &setup_def.info,
+                        DefInfo::Function {
+                            context: Context::Server,
+                            ..
+                        }
+                    )
+                    || !self
+                        .fn_slots
+                        .get(&setup)
+                        .is_some_and(|slots| slots.params.is_empty() && slots.ret.is_none())
+                {
+                    self.error(
+                        "test",
+                        d.file,
+                        d.name_span,
+                        "test setup must be a parameterless server function returning no value",
+                    );
+                    return None;
+                }
+                match self.function_reference(setup)? {
+                    pc::FunctionReference::Internal { id } => Some(id.to_string()),
+                    _ => None,
+                }
+            });
             let name = format!(
                 "{}::{}",
                 self.package.module(d.module).display_path(),
@@ -90,6 +155,8 @@ impl Cx {
                 TestCase {
                     name,
                     runner,
+                    setup,
+                    reload: options.reload,
                     file: d.file,
                     span: d.name_span,
                 },

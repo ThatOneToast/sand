@@ -10,7 +10,16 @@ fn add<T>(value: T) -> Vec<T> {
 }
 
 global state Scores {
-    count: number
+    count: number,
+    loads: number,
+}
+
+#[load]
+fn note_load() { Scores.loads += 1; }
+
+fn setup_reload() {
+    Scores.count = 72;
+    Scores.loads = 0;
 }
 
 #[test]
@@ -30,4 +39,10 @@ fn owned_packages() -> bool {
     assert!(points[0].x == 7);
     assert!(point.x == 3);
     return true;
+}
+
+#[test(setup = setup_reload, reload = true)]
+fn survives_reload() -> bool {
+    assert!(Scores.count == 72);
+    return Scores.loads == 1;
 }

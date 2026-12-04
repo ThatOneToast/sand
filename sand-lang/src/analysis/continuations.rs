@@ -457,6 +457,22 @@ impl Cx {
                 break;
             }
         }
+        for (def, options) in self.test_functions.clone() {
+            if suspending.iter().any(|&target| {
+                lowerer.reenters(def, target)
+                    || options
+                        .setup
+                        .is_some_and(|setup| lowerer.reenters(setup, target))
+            }) {
+                let test = &self.defs[def.0];
+                self.error(
+                    "test",
+                    test.file,
+                    test.name_span,
+                    "test functions and their setup must finish synchronously",
+                );
+            }
+        }
         let mut composed = Composition::default();
         let state: sand::ResourceLocation =
             self.locals_state_id().parse().expect("namespace validated");

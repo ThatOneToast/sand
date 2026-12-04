@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from player_validation_harness import PlayerHarness
-from vanilla_reload_harness import ValidationFailure
+from vanilla_reload_harness import RELOAD_COMPLETE, RELOAD_START, ValidationFailure
 
 
 class EventHarness(PlayerHarness):
@@ -67,6 +67,19 @@ class EventHarness(PlayerHarness):
             self.advance(1)
             self.assert_event(alpha, "native_hit")
             self.assert_event(beta, "native_miss")
+            self.send(self.call(alpha, "parcel_a"))
+            self.send(self.call(beta, "parcel_b"))
+            start = len(self.lines)
+            self.send("reload")
+            self.send(f"say {RELOAD_COMPLETE}")
+            reloading = self.wait_for(RELOAD_START, "payload-reload", start)
+            self.wait_for(self.marker_pattern(RELOAD_COMPLETE), "payload-reload", reloading + 1)
+            self.advance(1)
+            self.assert_event(alpha, "check_parcel_a")
+            self.assert_event(beta, "check_parcel_b")
+            self.advance(1)
+            self.assert_event(alpha, "check_parcel_a")
+            self.assert_event(beta, "check_parcel_b")
             self.send("tick unfreeze")
 
 

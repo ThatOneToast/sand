@@ -9,18 +9,21 @@ enum Match {
     Any,
 }
 
+#[derive(Clone)]
 struct Rule {
     mode: Match,
     parents: Vec<DefId>,
     windows: BTreeMap<DefId, i32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Composition {
     rules: BTreeMap<DefId, Rule>,
     native: BTreeMap<DefId, pc::EventHook>,
     order: Vec<DefId>,
     tracked: BTreeMap<DefId, i32>,
+    payload_sources: BTreeSet<DefId>,
+    payload_parents: BTreeMap<DefId, DefId>,
 }
 
 impl Composition {
@@ -120,13 +123,37 @@ impl Cx {
                     continue;
                 };
                 if !event.params.is_empty() {
-                    self.error(
-                        "event",
-                        file,
-                        event.name.span,
-                        "a composed event cannot declare a payload",
-                    );
-                    continue;
+                    let [parent] = rule.parents.as_slice() else {
+                        self.error(
+                            "event", file, event.name.span,
+                            "a composed event cannot declare a payload with multiple parents; use `#[after(Event)]`",
+                        );
+                        continue;
+                    };
+                    let compatible = self
+                        .fn_slots
+                        .get(&def)
+                        .zip(self.fn_slots.get(parent))
+                        .is_some_and(|(derived, parent)| {
+                            derived
+                                .params
+                                .iter()
+                                .map(|param| param.2)
+                                .eq(parent.params.iter().map(|param| param.2))
+                                && derived.writebacks.is_empty()
+                                && parent.writebacks.is_empty()
+                        });
+                    if !compatible {
+                        self.error(
+                            "event",
+                            file,
+                            event.name.span,
+                            "the composed event payload must match its parent types and order",
+                        );
+                        continue;
+                    }
+                    composition.payload_sources.insert(*parent);
+                    composition.payload_parents.insert(def, *parent);
                 }
                 if composition.rules.len() >= 128 {
                     self.error(
@@ -301,13 +328,44 @@ impl Cx {
         }
     }
 
+    fn event_parameter_banks(
+        &mut self,
+        event: DefId,
+        bank: &str,
+    ) -> Vec<(pc::FieldReference, pc::FieldReference, Ty)> {
+        let params = self.fn_slots[&event].params.clone();
+        let base = self.event_score(bank, event);
+        params
+            .into_iter()
+            .enumerate()
+            .map(|(index, (slot, _, ty))| {
+                (
+                    self.slot(slot),
+                    super::values::child(&base, &format!("p{index}")),
+                    ty,
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn record_event_occurrence(
-        &self,
+        &mut self,
         def: DefId,
         span: Span,
         body: &mut Vec<pc::Operation>,
     ) {
-        if self.event_composition.is_source(def) {
+        let is_source = self.event_composition.is_source(def);
+        if self.event_composition.payload_sources.contains(&def) {
+            let bank = if is_source {
+                "payload_pending"
+            } else {
+                "payload_current"
+            };
+            for (param, target, ty) in self.event_parameter_banks(def, bank) {
+                self.copy_value(&target, &param, ty, self.defs[def.0].file, span, body);
+            }
+        }
+        if is_source {
             body.push(op_at(
                 pc::Action::ScoreSet {
                     score: self.event_score("pending", def),
@@ -319,18 +377,20 @@ impl Cx {
         }
     }
 
-    pub(super) fn append_event_cycle(&self, root: &mut pc::Module) {
-        let composition = &self.event_composition;
+    pub(super) fn append_event_cycle(&mut self, root: &mut pc::Module) {
+        // Keep composition available to copy_value while building the cycle.
+        let composition = self.event_composition.clone();
         if composition.order.is_empty() {
             return;
         }
-        let anchor = &self.defs[composition.order[0].0];
+        let anchor = self.defs[composition.order[0].0].clone();
         let mut capture = Vec::new();
         let mut expire = Vec::new();
         let mut fields = Vec::new();
+        let mut data_fields = Vec::new();
         for (&event, &maximum) in &composition.tracked {
-            let def = &self.defs[event.0];
-            let op = |action| op_at(action, def.file, def.name_span);
+            let (file, span) = (self.defs[event.0].file, self.defs[event.0].name_span);
+            let op = |action| op_at(action, file, span);
             let current = self.event_score("current", event);
             fields.push(cycle_field(&current));
             if composition.is_source(event) {
@@ -352,6 +412,23 @@ impl Cx {
                     score: current.clone(),
                     value: 0,
                 }));
+            }
+            if composition.payload_sources.contains(&event) {
+                let current_bank = self.event_parameter_banks(event, "payload_current");
+                for (_, reference, ty) in &current_bank {
+                    self.register_event_payload(reference, *ty, &mut fields, &mut data_fields);
+                }
+                if composition.is_source(event) {
+                    let mut snapshot = Vec::new();
+                    let pending_bank = self.event_parameter_banks(event, "payload_pending");
+                    for ((_, target, ty), (_, pending, _)) in
+                        current_bank.into_iter().zip(pending_bank)
+                    {
+                        self.register_event_payload(&pending, ty, &mut fields, &mut data_fields);
+                        self.copy_value(&target, &pending, ty, file, span, &mut snapshot);
+                    }
+                    capture.push(op(cycle_branch(current.clone(), 1, snapshot, Vec::new())));
+                }
             }
             if maximum > 0 {
                 let age = self.event_score("window", event);
@@ -384,14 +461,14 @@ impl Cx {
             revision: 1,
             migrations: Vec::new(),
             fields,
-            data_fields: Vec::new(),
+            data_fields,
         });
 
         let mut dispatch = Vec::new();
         for &event in &composition.order {
             let rule = &composition.rules[&event];
-            let def = &self.defs[event.0];
-            let op = |action| op_at(action, def.file, def.name_span);
+            let (file, span) = (self.defs[event.0].file, self.defs[event.0].name_span);
+            let op = |action| op_at(action, file, span);
             let mut matched = Vec::new();
             if let Some(&maximum) = composition.tracked.get(&event) {
                 matched.push(op(pc::Action::ScoreSet {
@@ -403,6 +480,14 @@ impl Cx {
                         score: self.event_score("window", event),
                         value: maximum,
                     }));
+                }
+            }
+            if let Some(&parent) = composition.payload_parents.get(&event) {
+                let parent_bank = self.event_parameter_banks(parent, "payload_current");
+                let targets = self.fn_slots[&event].params.clone();
+                for ((slot, _, ty), (_, source, _)) in targets.into_iter().zip(parent_bank) {
+                    let target = self.slot(slot);
+                    self.copy_value(&target, &source, ty, file, span, &mut matched);
                 }
             }
             if let Some(function) = self.function_reference(event) {
@@ -451,6 +536,31 @@ impl Cx {
                     anchor.file,
                     anchor.name_span,
                 ));
+            }
+        }
+    }
+    fn register_event_payload(
+        &mut self,
+        reference: &pc::FieldReference,
+        ty: Ty,
+        fields: &mut Vec<pc::ScoreField>,
+        data_fields: &mut Vec<pc::DataField>,
+    ) {
+        use sand::command::NbtValue;
+        for (field, ty) in self.value_slots(reference, ty) {
+            let default = match ty {
+                Ty::String => Some(NbtValue::String(String::new())),
+                Ty::List(_) => Some(NbtValue::List(Vec::new())),
+                Ty::Callable(_) => Some(Self::empty_callable()),
+                _ => None,
+            };
+            if let Some(default) = default {
+                data_fields.push(pc::DataField {
+                    name: Self::data_reference(&field).field.field,
+                    default,
+                });
+            } else {
+                fields.push(cycle_field(&field));
             }
         }
     }

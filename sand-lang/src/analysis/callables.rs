@@ -138,7 +138,7 @@ impl Cx {
         if !path.arguments().is_empty()
             || self.generics.origins.contains_key(&function)
             || self.generics.templates.contains_key(&function)
-            || self.test_functions.contains(&function)
+            || self.test_functions.contains_key(&function)
             || self
                 .methods
                 .get(&function)

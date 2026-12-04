@@ -5820,7 +5820,7 @@ impl Cx {
                 );
                 return;
             };
-            if !self.test_functions.contains(&owner) {
+            if !self.test_functions.contains_key(&owner) {
                 self.error(
                     "test",
                     file,

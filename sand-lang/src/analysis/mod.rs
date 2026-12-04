@@ -865,7 +865,7 @@ struct Cx {
     callables: callables::Callables,
     test_mode: bool,
     tests: BTreeMap<DefId, TestCase>,
-    test_functions: std::collections::BTreeSet<DefId>,
+    test_functions: BTreeMap<DefId, testing::TestOptions>,
     breakpoints: BTreeMap<String, (FileId, Span)>,
     debug_sites: BTreeMap<(FileId, usize), DebugSite>,
     borrow_locks: BTreeMap<DefId, Vec<(FileId, Span)>>,
@@ -2880,7 +2880,7 @@ impl Cx {
                 if !self.test_mode
                     && pending
                         .def
-                        .is_some_and(|def| self.test_functions.contains(&def))
+                        .is_some_and(|def| self.test_functions.contains_key(&def))
                 {
                     continue;
                 }
@@ -4257,7 +4257,7 @@ impl Cx {
             );
         }
         self.local_lints(&body);
-        lowerer.raw |= body.raw && (self.test_mode || !self.test_functions.contains(&def));
+        lowerer.raw |= body.raw && (self.test_mode || !self.test_functions.contains_key(&def));
         lowerer.facts.insert(
             def,
             Facts {
@@ -4414,7 +4414,7 @@ impl Cx {
                             );
                             return None;
                         }
-                        if self.test_functions.contains(&target) {
+                        if self.test_functions.contains_key(&target) {
                             self.error(
                                 "test",
                                 file,
@@ -4448,7 +4448,7 @@ impl Cx {
                     body.slot = format!("h{}_{}", def.0, hooks.len() + generated.len());
                     let ops = self.lower_block(&mut body, block);
                     for (target, span) in body.all_calls.iter().chain(&body.schedules) {
-                        if self.test_functions.contains(target) {
+                        if self.test_functions.contains_key(target) {
                             self.error("test", file, *span, "a flow cannot call a test function");
                         }
                     }
@@ -4625,7 +4625,7 @@ impl Cx {
                 .fn_slots
                 .get(&def)
                 .is_some_and(|slots| slots.params.is_empty() && slots.ret.is_none())
-                || self.test_functions.contains(&def)
+                || self.test_functions.contains_key(&def)
             {
                 self.error(
                     "migration",

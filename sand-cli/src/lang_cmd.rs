@@ -3,6 +3,8 @@
 //! Sand source compiles through the same portable compiler as JSON programs,
 //! so `sand lang build` needs neither Cargo nor `sand.toml`.
 
+mod dap;
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use colored::Colorize;
@@ -155,6 +157,8 @@ enum Command {
         #[command(flatten)]
         input: DebugInput,
     },
+    /// Serve the Sand debug adapter over standard input and output
+    DebugAdapter,
     /// Create a new Sand language project in a new directory
     New {
         /// Project directory (its name becomes the namespace)
@@ -412,6 +416,7 @@ pub fn run(args: LangArgs) -> Result<()> {
             println!("Armed {to} and released {from}");
             Ok(())
         }
+        Command::DebugAdapter => dap::run(),
         Command::New { path, namespace } => {
             let name = path
                 .file_name()

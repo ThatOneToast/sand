@@ -4,7 +4,10 @@
 //! (diagnostics, hover, completion, navigation, rename) comes from the Sand
 //! language server, started as `sand lsp`.
 
-use zed_extension_api::{self as zed, settings::LspSettings, LanguageServerId, Result};
+use zed_extension_api::{
+    self as zed, settings::LspSettings, DebugAdapterBinary, DebugTaskDefinition, LanguageServerId,
+    Result, StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest,
+};
 
 struct SandExtension;
 
@@ -40,6 +43,40 @@ impl zed::Extension for SandExtension {
             command,
             args,
             env: worktree.shell_env(),
+        })
+    }
+
+    fn dap_request_kind(
+        &mut self,
+        _adapter_name: String,
+        config: zed::serde_json::Value,
+    ) -> Result<StartDebuggingRequestArgumentsRequest> {
+        if config["request"] != "attach" {
+            return Err("Sand debugging attaches to a running Minecraft server".into());
+        }
+        Ok(StartDebuggingRequestArgumentsRequest::Attach)
+    }
+
+    fn get_dap_binary(
+        &mut self,
+        _adapter_name: String,
+        config: DebugTaskDefinition,
+        user_provided_debug_adapter_path: Option<String>,
+        worktree: &zed::Worktree,
+    ) -> Result<DebugAdapterBinary> {
+        let command = user_provided_debug_adapter_path
+            .or_else(|| worktree.which("sand"))
+            .ok_or_else(|| "Install the Sand CLI and make `sand` available on PATH".to_string())?;
+        Ok(DebugAdapterBinary {
+            command: Some(command),
+            arguments: vec!["lang".into(), "debug-adapter".into()],
+            envs: worktree.shell_env(),
+            cwd: Some(worktree.root_path()),
+            connection: None,
+            request_args: StartDebuggingRequestArguments {
+                configuration: config.config,
+                request: StartDebuggingRequestArgumentsRequest::Attach,
+            },
         })
     }
 }

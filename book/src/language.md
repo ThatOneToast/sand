@@ -512,6 +512,29 @@ apply to all invocations at that site.
 Use the same local RCON settings as State inspection. Loading the pack
 disarms its breakpoints.
 
+The Sand Zed extension can attach to the same development server. Reinstall it
+with `sand lang zed` after upgrading Sand. Use the same instrumentation lines
+in the build and Zed configuration, and set `SAND_RCON_PASSWORD` in Zed's
+environment. For example, save this as `.zed/debug.json`:
+
+```json
+[
+  {
+    "label": "Attach to Sand",
+    "adapter": "sand",
+    "request": "attach",
+    "package": "$ZED_WORKTREE_ROOT/pack.sand",
+    "rconPort": 25575,
+    "breakAtServer": ["pack.sand:17", "pack.sand:20"]
+  }
+]
+```
+
+Set a line breakpoint at an instrumented statement in Zed. Continue releases the
+paused invocations at that site. Step Over runs to the next instrumented line
+that an invocation reaches. The adapter displays the source location of a
+paused continuation. Minecraft keeps ticking during the debug session.
+
 
 
 ## Types

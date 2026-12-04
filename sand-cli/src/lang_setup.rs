@@ -9,6 +9,10 @@ const ZED_FILES: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../editors/zed/Cargo.toml")),
     ("src/lib.rs", include_str!("../../editors/zed/src/lib.rs")),
     (
+        "debug_adapter_schemas/sand.json",
+        include_str!("../../editors/zed/debug_adapter_schemas/sand.json"),
+    ),
+    (
         "languages/sand/config.toml",
         include_str!("../../editors/zed/languages/sand/config.toml"),
     ),
@@ -161,6 +165,9 @@ rev = "{revision}"
 [language_servers.sand]
 name = "Sand Language Server"
 languages = ["Sand"]
+
+[debug_adapters.sand]
+schema_path = "debug_adapter_schemas/sand.json"
 "#
     );
     std::fs::write(extension.join("extension.toml"), manifest)?;
@@ -315,6 +322,13 @@ mod tests {
         let manifest = std::fs::read_to_string(first.extension.join("extension.toml")).unwrap();
         assert!(manifest.contains(&format!("rev = \"{}\"", first.revision)));
         assert!(manifest.contains("[language_servers.sand]"));
+        assert!(manifest.contains("[debug_adapters.sand]"));
+        assert!(
+            first
+                .extension
+                .join("debug_adapter_schemas/sand.json")
+                .is_file()
+        );
         assert!(first.extension.join("languages/sand/config.toml").is_file());
         assert!(first.grammar.join("src/parser.c").is_file());
         assert_eq!(

@@ -2,13 +2,17 @@
 """Exercise source-line breakpoints and live stepping through the Sand CLI."""
 
 import argparse
+import json
 import os
 from pathlib import Path
+import queue
 import re
 import secrets
 import subprocess
+import threading
 import time
 
+from mc_validation.local_rcon_server import write_properties
 from validate_world_gameplay import WorldGameplayHarness
 from vanilla_reload_harness import ValidationFailure
 
@@ -20,8 +24,63 @@ pub fn run() {
     Journal.value = local;
     Journal.value += 1;
 }
+pub fn reset() { Journal.value = 0; }
 """
 BREAKPOINTS = ["--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6"]
+
+
+class DebugProtocol:
+    def __init__(self, process):
+        self.process = process
+        self.sequence = 0
+        self.messages = queue.Queue()
+        self.backlog = []
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        try:
+            while header := self.process.stdout.readline():
+                length = int(header.removeprefix(b"Content-Length: ").strip())
+                self.process.stdout.readline()
+                self.messages.put(json.loads(self.process.stdout.read(length)))
+        finally:
+            self.messages.put(None)
+
+    def receive(self, predicate):
+        deadline = time.monotonic() + 15
+        while True:
+            for index, message in enumerate(self.backlog):
+                if predicate(message):
+                    return self.backlog.pop(index)
+            try:
+                message = self.messages.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty as error:
+                raise ValidationFailure("debug adapter", f"missing reply: {self.backlog}") from error
+            if message is None:
+                raise ValidationFailure("debug adapter", f"adapter exited: {self.backlog}")
+            self.backlog.append(message)
+
+    def send(self, command, arguments=None):
+        self.sequence += 1
+        data = json.dumps({
+            "type": "request", "seq": self.sequence, "command": command,
+            "arguments": arguments or {},
+        }).encode()
+        self.process.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+        self.process.stdin.flush()
+        return self.sequence
+
+    def response(self, sequence):
+        message = self.receive(lambda value: value.get("request_seq") == sequence)
+        if not message["success"]:
+            raise ValidationFailure("debug adapter", str(message))
+        return message["body"]
+
+    def request(self, command, arguments=None):
+        return self.response(self.send(command, arguments))
+
+    def event(self, name):
+        return self.receive(lambda message: message.get("event") == name)["body"]
 
 
 class DebuggerHarness(WorldGameplayHarness):
@@ -29,10 +88,8 @@ class DebuggerHarness(WorldGameplayHarness):
         super().prepare()
         self.rcon_port = self._available_port()
         self.password = secrets.token_hex(20)
-        with (self.server / "server.properties").open("a", encoding="utf-8") as properties:
-            properties.write(
-                f"enable-rcon=true\nrcon.port={self.rcon_port}\nrcon.password={self.password}\n"
-            )
+        (self.server / "server.properties").chmod(0o600)
+        write_properties(self.server, self.port, self.rcon_port, self.password)
 
     def cli(self, *args):
         result = subprocess.run(
@@ -73,6 +130,57 @@ class DebuggerHarness(WorldGameplayHarness):
         self.wait_value(41)
         self.cli("breakpoint", "6", "--resume", *BREAKPOINTS)
         self.wait_value(42)
+        self.send("function line_debug:reset")
+        self.wait_value(0)
+        self.check_editor_protocol()
+
+    def check_editor_protocol(self):
+        with (self.output / "debug-adapter.log").open("wb") as log:
+            process = subprocess.Popen(
+                [self.args.binary, "lang", "debug-adapter"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                env={**os.environ, "SAND_RCON_PASSWORD": self.password},
+            )
+            try:
+                dap = DebugProtocol(process)
+                dap.request("initialize")
+                attach = dap.send("attach", {
+                    "package": str(self.args.source), "rconPort": self.rcon_port,
+                    "breakAtServer": ["pack.sand:5", "pack.sand:6"],
+                })
+                dap.event("initialized")
+                reply = dap.request("setBreakpoints", {
+                    "source": {"path": str(self.args.source)},
+                    "breakpoints": [{"line": 5}, {"line": 3}],
+                })
+                if [point["verified"] for point in reply["breakpoints"]] != [True, False]:
+                    raise ValidationFailure("debug adapter", f"unexpected breakpoint verification: {reply}")
+                dap.request("configurationDone")
+                dap.response(attach)
+                self.send("function line_debug:run")
+                dap.event("stopped")
+                self.assert_frame(dap, 5)
+                self.wait_value(0)
+                dap.request("next", {"threadId": 1})
+                dap.event("continued")
+                dap.event("stopped")
+                self.assert_frame(dap, 6)
+                self.wait_value(41)
+                dap.request("continue", {"threadId": 1})
+                self.wait_value(42)
+                dap.request("disconnect")
+                dap.event("terminated")
+                if process.wait(timeout=10) != 0:
+                    raise ValidationFailure("debug adapter", "adapter failed to disconnect cleanly")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+
+    def assert_frame(self, dap, line):
+        frames = dap.request("stackTrace", {"threadId": 1})["stackFrames"]
+        if len(frames) != 1 or frames[0]["line"] != line or frames[0]["source"]["path"] != str(self.args.source):
+            raise ValidationFailure("debug adapter", f"expected {self.args.source}:{line}, got {frames}")
 
 
 def main():
@@ -102,7 +210,9 @@ def main():
     except ValidationFailure as error:
         print(f"FAILED: {error.phase}: {error}\nlog: {harness.log_path}")
         return 1
-    print(f"PASSED: live source-line breakpoints and stepping; log: {harness.log_path}")
+    finally:
+        (harness.server / "server.properties").unlink(missing_ok=True)
+    print(f"PASSED: source-line breakpoints and stepping through the CLI and debug adapter; log: {harness.log_path}")
     return 0
 
 

@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "properties": {
+    "request": {
+      "const": "attach",
+      "description": "Attach to a running Minecraft development server."
+    },
+    "package": {
+      "type": "string",
+      "description": "Path to the Sand package or its root source file."
+    },
+    "rconPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Local RCON port of the Minecraft server."
+    },
+    "breakAt": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Entity-owned source lines used by sand lang build --break-at."
+    },
+    "breakAtServer": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Server-owned source lines used by sand lang build --break-at-server."
+    }
+  },
+  "required": ["request", "package", "rconPort"]
+}

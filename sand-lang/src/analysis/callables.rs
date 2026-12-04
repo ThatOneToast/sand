@@ -94,7 +94,7 @@ impl Cx {
         let Some(slots) = self
             .fn_slots
             .get(&def)
-            .filter(|slots| slots.writebacks.is_empty())
+            .filter(|slots| slots.writebacks.is_empty() && slots.slice_params.is_empty())
         else {
             return Ty::Unknown;
         };
@@ -124,7 +124,7 @@ impl Cx {
         if self
             .fn_slots
             .get(&function)
-            .is_some_and(|slots| !slots.writebacks.is_empty())
+            .is_some_and(|slots| !slots.writebacks.is_empty() || !slots.slice_params.is_empty())
         {
             self.error(
                 "borrow",
@@ -398,6 +398,7 @@ impl Cx {
                 params,
                 ret,
                 writebacks: Vec::new(),
+                slice_params: BTreeMap::new(),
             },
         );
         self.callables.dispatchers.insert(signature, def);

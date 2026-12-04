@@ -122,7 +122,7 @@ pub enum ModuleSource {
  use_when = ["Integrating a language, DSL, or editor with Sand without Cargo per program"],
  avoid_when = ["Ordinary Rust gameplay authoring is better served by the prelude"],
  example = "let schema = sand::advanced::compiler::Compiler::schema();",
- fields(noises = "Native noise parameters.", density_functions = "Reusable density expressions.", noise_terrains = "Typed terrain settings referenced by noise dimensions.", flows = "State machines bound to canonical player or global State fields.", id = "Id for this portable definition.", states = "States for this portable definition.", functions = "Functions for this portable definition.", load = "Load for this portable definition.", tick = "Tick for this portable definition.", tags = "Tags for this portable definition.", events = "Player event handlers, dispatched in declaration order.", items = "Custom items referred to by id.", recipes = "Crafting, cooking, and stonecutting recipes.", resource_tags = "Item, block, and entity-type tags.", loot_tables = "Loot tables.", boss_bars = "Boss bars, created at load.", damage_types = "Native damage type definitions.", predicates = "Reusable native world predicates.", advancements = "Native advancement resources.", dialogs = "Native notice dialog resources.", dimensions = "Native flat and noise dimension resources.", dimension_types = "Native environmental rules for dimensions.", biomes = "Native custom biome resources.", structure_templates = "Native structure template resources backed by Program::structure_assets.", structure_sets = "Native placement schedules for weighted structures.", ore_features = "Configured ore veins and biome-restricted placement.", configured_features = "Native block generation algorithms.", placed_features = "Ordered placement pipelines for configured features.", jigsaw_structures = "Native structures that expand from a jigsaw pool.", template_pools = "Weighted template choices for a jigsaw generator.", inventory_transfers = "Reusable inventory transfers between numbered player slots.", checkpoints = "Player-owned State checkpoint projections.", encounters = "Player-owned bounded priority encounters.", rosters = "Bounded online arena rosters.", status_effects = "Player-owned timed status effects.", archetypes = "Typed entities composed from entity State.", huds = "Reusable player-owned HUD definitions.", menus = "Player-owned native dialog menus.", projectiles = "Player-owned sampled projectile definitions.", progressions = "Player progression tracks.", sessions = "Owned progression session controllers.", abilities = "Player-owned activation definitions.", combats = "Custom health policies over player State.", jobs = "Player-owned bounded indexed jobs.", scenes = "Owned native display scenes."),
+ fields(noises = "Native noise parameters.", density_functions = "Reusable density expressions.", noise_terrains = "Typed terrain settings referenced by noise dimensions.", flows = "State machines bound to canonical player or global State fields.", id = "Id for this portable definition.", states = "States for this portable definition.", functions = "Functions for this portable definition.", load = "Load for this portable definition.", tick = "Tick for this portable definition.", tags = "Tags for this portable definition.", events = "Player event handlers, dispatched in declaration order.", items = "Custom items referred to by id.", recipes = "Crafting, cooking, and stonecutting recipes.", resource_tags = "Item, block, and entity-type tags.", loot_tables = "Loot tables.", boss_bars = "Boss bars, created at load.", damage_types = "Native damage type definitions.", predicates = "Reusable native world predicates.", advancements = "Native advancement resources.", dialogs = "Native notice dialog resources.", dimensions = "Native flat and noise dimension resources.", dimension_types = "Native environmental rules for dimensions.", biomes = "Native custom biome resources.", structure_templates = "Native structure template resources backed by Program::structure_assets.", structure_sets = "Native placement schedules for weighted structures.", ore_features = "Configured ore veins and biome-restricted placement.", configured_features = "Native block generation algorithms.", cave_carvers = "Native cave carvers referenced by custom biomes.", placed_features = "Ordered placement pipelines for configured features.", jigsaw_structures = "Native structures that expand from a jigsaw pool.", template_pools = "Weighted template choices for a jigsaw generator.", inventory_transfers = "Reusable inventory transfers between numbered player slots.", checkpoints = "Player-owned State checkpoint projections.", encounters = "Player-owned bounded priority encounters.", rosters = "Bounded online arena rosters.", status_effects = "Player-owned timed status effects.", archetypes = "Typed entities composed from entity State.", huds = "Reusable player-owned HUD definitions.", menus = "Player-owned native dialog menus.", projectiles = "Player-owned sampled projectile definitions.", progressions = "Player progression tracks.", sessions = "Owned progression session controllers.", abilities = "Player-owned activation definitions.", combats = "Custom health policies over player State.", jobs = "Player-owned bounded indexed jobs.", scenes = "Owned native display scenes."),
 )]
 pub struct Module {
     /// Explicit semantic identity, independent of source filename.
@@ -197,6 +197,9 @@ pub struct Module {
     /// Native block generation algorithms.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub configured_features: Vec<sand_components::ConfiguredFeature>,
+    /// Native cave carvers referenced by custom biomes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cave_carvers: Vec<CaveCarver>,
     /// Ordered placement pipelines for configured features.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed_features: Vec<sand_components::PlacedFeature>,
@@ -309,6 +312,44 @@ impl Module {
                         )
                     }),
             )
+    }
+}
+
+/// A vanilla cave generator with an authored chance and height range.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[sand_macros::api(
+ registry = sand_api_contract, path = "sand::advanced::compiler::CaveCarver", module = "sand::advanced::compiler",
+ summary = "A vanilla cave generator with an authored chance and height range.",
+ context = "Register a carver and list its identity in the biomes it should affect.",
+ minecraft = "Emits the native configured carver on 26.2 or its flattened carver counterpart on 26.3.",
+ use_when = ["Authoring caves in a custom biome"], avoid_when = ["Placing blocks above the surface"],
+ example = "use sand::advanced::compiler::CaveCarver;",
+ fields(id = "Carver registry identity.", probability = "Per-chunk chance in 0..=1.", min_y = "Inclusive minimum absolute Y.", max_y = "Inclusive maximum absolute Y."),
+)]
+pub struct CaveCarver {
+    /// Carver registry identity.
+    #[schemars(with = "String")]
+    pub id: ResourceLocation,
+    /// Per-chunk chance in `0..=1`.
+    pub probability: f32,
+    /// Inclusive minimum absolute Y.
+    pub min_y: i32,
+    /// Inclusive maximum absolute Y.
+    pub max_y: i32,
+}
+
+impl CaveCarver {
+    pub(in crate::compiler::program) fn component(&self) -> sand_components::ConfiguredCarver {
+        use sand_components::worldgen::providers::{HeightProvider, VerticalAnchor};
+        sand_components::ConfiguredCarver::authored_cave(
+            self.id.clone(),
+            self.probability,
+            HeightProvider::Uniform {
+                min_inclusive: VerticalAnchor::Absolute(self.min_y),
+                max_inclusive: VerticalAnchor::Absolute(self.max_y),
+            },
+        )
     }
 }
 

@@ -171,6 +171,8 @@ pub enum DefKind {
     OreFeature,
     /// `configured_feature Name { ... }`.
     ConfiguredFeature,
+    /// An authored cave carver.
+    ConfiguredCarver,
     /// `placed_feature Name { ... }`.
     PlacedFeature,
     /// `noise Name { ... }`.
@@ -247,6 +249,7 @@ impl DefKind {
             DefKind::TemplatePool => "template pool",
             DefKind::OreFeature => "ore feature",
             DefKind::ConfiguredFeature => "configured feature",
+            DefKind::ConfiguredCarver => "configured carver",
             DefKind::PlacedFeature => "placed feature",
             DefKind::Noise => "noise",
             DefKind::DensityFunction => "density function",
@@ -942,6 +945,7 @@ pub(crate) struct FnSlots {
     params: Vec<(String, DefId, Ty)>,
     ret: Option<(String, Ty)>,
     writebacks: Vec<BorrowWriteback>,
+    slice_params: BTreeMap<usize, DefId>,
 }
 
 #[derive(Debug, Clone)]
@@ -1333,6 +1337,7 @@ impl Cx {
                     crate::ast::DataKind::TemplatePool => DefKind::TemplatePool,
                     crate::ast::DataKind::OreFeature => DefKind::OreFeature,
                     crate::ast::DataKind::ConfiguredFeature => DefKind::ConfiguredFeature,
+                    crate::ast::DataKind::ConfiguredCarver => DefKind::ConfiguredCarver,
                     crate::ast::DataKind::PlacedFeature => DefKind::PlacedFeature,
                     crate::ast::DataKind::Noise => DefKind::Noise,
                     crate::ast::DataKind::DensityFunction => DefKind::DensityFunction,
@@ -3047,6 +3052,7 @@ impl Cx {
         let mut seen = HashSet::new();
         let mut rendered = Vec::new();
         let mut writebacks = Vec::new();
+        let mut slice_params = BTreeMap::new();
         for (index, param) in declared.iter().enumerate() {
             if !seen.insert(param.name.name.clone()) {
                 self.error(
@@ -3057,6 +3063,14 @@ impl Cx {
                 );
             }
             let ty = self.resolve_type(module, &param.ty);
+            if param.slice && (param.mutable || self.defs[owner.0].kind == DefKind::Event) {
+                self.error(
+                    "slice",
+                    file,
+                    param.span,
+                    "slice parameters are read-only function parameters",
+                );
+            }
             if param.borrowed {
                 if self.defs[owner.0].kind == DefKind::Event {
                     self.error(
@@ -3088,6 +3102,9 @@ impl Cx {
                     "&{}self",
                     if receiver.mutable { "mut " } else { "" }
                 ));
+            } else if param.slice {
+                let element = self.list_element(ty).unwrap_or(Ty::Unknown);
+                rendered.push(format!("{}: &[{}]", param.name.name, self.ty_name(element)));
             } else {
                 rendered.push(format!(
                     "{}{}: {}{}",
@@ -3112,8 +3129,8 @@ impl Cx {
                 is_pub: false,
                 parent: None,
                 info: DefInfo::Local {
-                    ty,
-                    mutable: param.mutable,
+                    ty: if param.slice { Ty::BorrowedSlice } else { ty },
+                    mutable: param.mutable && !param.slice,
                     param: true,
                     owner: Some(owner),
                 },
@@ -3122,7 +3139,23 @@ impl Cx {
                 let base = self.local_ref(local);
                 self.value_slots(&base, ty);
             }
-            params.push((format!("v{}_{}", local.0, param.name.name), local, ty));
+            let backing = if param.slice {
+                let mut storage = self.defs[local.0].clone();
+                storage.name = "slice_storage".to_owned();
+                storage.name_span = Span::default();
+                storage.info = DefInfo::Local {
+                    ty,
+                    mutable: false,
+                    param: true,
+                    owner: Some(owner),
+                };
+                let source = self.push_def(storage);
+                slice_params.insert(index, source);
+                source
+            } else {
+                local
+            };
+            params.push((local_slot(backing, &self.defs[backing.0].name), local, ty));
         }
         let ret = ret.map(|ret| {
             let ty = self.resolve_type(module, ret);
@@ -3146,6 +3179,7 @@ impl Cx {
                 params,
                 ret,
                 writebacks,
+                slice_params,
             },
         );
     }
@@ -3443,6 +3477,7 @@ impl Cx {
             structure_sets: Vec::new(),
             ore_features: Vec::new(),
             configured_features: Vec::new(),
+            cave_carvers: Vec::new(),
             placed_features: Vec::new(),
             noises: Vec::new(),
             density_functions: Vec::new(),
@@ -4237,7 +4272,31 @@ impl Cx {
                 ));
             }
         }
-        let mut ops = self.lower_block(&mut body, &function.body);
+        let mut ops = Vec::new();
+        if let Some(slots) = &slots {
+            for (&index, &source) in &slots.slice_params {
+                let view = slots.params[index].1;
+                let base = self.local_ref(view);
+                let [first, last] = ["first", "last"].map(|field| values::child(&base, field));
+                for (score, value) in [(first.clone(), 0), (last.clone(), i32::MAX)] {
+                    self.value_slots(&score, Ty::Number);
+                    ops.push(op_at(
+                        pc::Action::ScoreSet { score, value },
+                        file,
+                        function.params[index].span,
+                    ));
+                }
+                body.borrowed_slices.insert(
+                    view,
+                    BorrowedSlice {
+                        source,
+                        bounds: [first, last],
+                        mutable: false,
+                    },
+                );
+            }
+        }
+        ops.extend(self.lower_block(&mut body, &function.body));
         self.finish_borrows(&body, function.body.span, &mut ops);
         if let Some((_, ty)) = slots.as_ref().and_then(|s| s.ret.as_ref())
             && !block_returns(&function.body)

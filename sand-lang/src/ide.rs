@@ -341,6 +341,10 @@ pub fn describe(analysis: &Analysis, id: DefId) -> String {
                     format!("{vis}inventory_transfer {}", def.name),
                     format!("Player inventory transfer `{id}`. Run it with `transfer_inventory`."),
                 ),
+                (crate::ast::DataKind::ConfiguredCarver, _) => (
+                    format!("{vis}configured_carver {}", def.name),
+                    format!("Native cave carver `{id}`. Reference it from a biome."),
+                ),
                 (crate::ast::DataKind::ConfiguredFeature, _) => (
                     format!("{vis}configured_feature {}", def.name),
                     format!(
@@ -1328,6 +1332,7 @@ fn kind_of(kind: DefKind) -> CompletionKind {
         | DefKind::StructureTemplate
         | DefKind::OreFeature
         | DefKind::ConfiguredFeature
+        | DefKind::ConfiguredCarver
         | DefKind::PlacedFeature
         | DefKind::Noise
         | DefKind::DensityFunction

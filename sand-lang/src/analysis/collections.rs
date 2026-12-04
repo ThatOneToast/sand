@@ -251,6 +251,100 @@ impl Cx {
             .or_else(|| (source == Ty::String).then_some(Ty::String))
     }
 
+    pub(super) fn emit_slice_argument(
+        &mut self,
+        body: &mut BodyCx,
+        dest: &pc::FieldReference,
+        ty: Ty,
+        value: &Expr,
+        ops: &mut Vec<pc::Operation>,
+    ) -> Option<()> {
+        let depth = body.temp_depth;
+        let file = body.file;
+        let span = value.span();
+        let element = self.list_element(ty)?;
+        self.value_slots(dest, ty);
+        let actual = self.type_of(body, value);
+        if actual == Ty::BorrowedSlice {
+            let view = if let Some(local) = Self::local_of(body, value) {
+                if self.borrow_locked(local, file, span) {
+                    self.error(
+                        "borrow",
+                        file,
+                        span,
+                        "this collection is already mutably borrowed",
+                    );
+                    return None;
+                }
+                body.used.insert(local);
+                self.references.push(Reference {
+                    file,
+                    span,
+                    def: local,
+                });
+                body.borrowed_slices.get(&local)?.clone()
+            } else {
+                let (local, [from, to], _) = self.borrowed_slice_parts(body, value)?;
+                let bounds = [self.temp(body), self.temp(body)];
+                self.emit(body, &bounds[0], Ty::Number, from, ops)?;
+                self.emit(body, &bounds[1], Ty::Number, to, ops)?;
+                let source = if let Some(parent) = body.borrowed_slices.get(&local).cloned() {
+                    self.narrow_borrowed_view(body, &parent, &bounds, span, ops);
+                    parent.source
+                } else {
+                    local
+                };
+                BorrowedSlice {
+                    source,
+                    bounds,
+                    mutable: false,
+                }
+            };
+            let reference = self.local_ref(view.source);
+            let source_ty = self.local_ty(view.source);
+            let source = if let Some((array_element, _)) = self.array_shape(source_ty) {
+                if !self.types_agree(file, span, element, array_element) {
+                    return None;
+                }
+                let packed = self.temp(body);
+                self.value_slots(&packed, ty);
+                self.pack_value(
+                    body,
+                    Self::data_reference(&packed),
+                    &reference,
+                    source_ty,
+                    span,
+                    ops,
+                );
+                packed
+            } else {
+                if !self.types_agree(file, span, ty, source_ty) {
+                    return None;
+                }
+                reference
+            };
+            self.copy_sequence_range(
+                body,
+                dest,
+                &source,
+                (&view.bounds[0], &view.bounds[1]),
+                span,
+                ops,
+            );
+        } else if let Some((array_element, _)) = self.array_shape(actual) {
+            if !self.types_agree(file, span, element, array_element) {
+                return None;
+            }
+            let source = self.temp(body);
+            self.emit(body, &source, actual, value, ops)?;
+            self.pack_value(body, Self::data_reference(dest), &source, actual, span, ops);
+        } else {
+            self.emit(body, dest, ty, value, ops)?;
+        }
+        body.temp_depth = depth;
+        Some(())
+    }
+
     /// Handle size and element reads before ordinary owned value dispatch.
     pub(super) fn emit_borrowed_access(
         &mut self,

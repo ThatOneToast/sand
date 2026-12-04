@@ -847,7 +847,7 @@ where
     pub fn tag_when(mut self, flag: EntityFlag, binding: TagBinding) -> Self {
         let binding = binding.refresh(RefreshPolicy::WhenSourceChanges);
         self.properties.push(ArchetypeProperty::ConditionalTag {
-            flag: ArchetypeTagCondition::State(flag),
+            flag: ArchetypeFlagCondition::State(flag),
             binding,
         });
         self
@@ -1141,8 +1141,10 @@ where
     )]
     #[must_use]
     pub fn effect_when(mut self, flag: EntityFlag, binding: EffectBinding) -> Self {
-        self.properties
-            .push(ArchetypeProperty::ConditionalEffect { flag, binding });
+        self.properties.push(ArchetypeProperty::ConditionalEffect {
+            flag: ArchetypeFlagCondition::State(flag),
+            binding,
+        });
         self
     }
 
@@ -1190,7 +1192,7 @@ where
         let binding = binding.refresh(RefreshPolicy::WhenSourceChanges);
         self.properties
             .push(ArchetypeProperty::ConditionalEquipment {
-                flag,
+                flag: ArchetypeFlagCondition::State(flag),
                 binding: Box::new(binding),
             });
         self
@@ -1219,7 +1221,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven add/remove effect transition.
     ConditionalEffect {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeFlagCondition,
         /// Effect declaration.
         binding: EffectBinding,
     },
@@ -1228,7 +1230,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven equipment tier.
     ConditionalEquipment {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeFlagCondition,
         /// Owned slot and enabled stack.
         binding: Box<EquipmentBinding>,
     },
@@ -1239,7 +1241,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven tag membership.
     ConditionalTag {
         /// Source flag.
-        flag: ArchetypeTagCondition,
+        flag: ArchetypeFlagCondition,
         /// Owned tag.
         binding: TagBinding,
     },
@@ -1256,13 +1258,32 @@ pub enum ArchetypeProperty {
     Nbt(EntityNbtBinding),
 }
 
-/// A resolved flag used by a native archetype tag.
+/// A resolved State flag used by a conditional native archetype property.
 #[derive(Debug, Clone)]
-pub enum ArchetypeTagCondition {
+pub enum ArchetypeFlagCondition {
     /// A flag defined by a statically declared State component.
     State(EntityFlag),
     /// The validated objective of a portable entity State flag.
     Portable(String),
+}
+
+impl ArchetypeFlagCondition {
+    fn resolve(
+        &self,
+        definition: &ArchetypeDefinition,
+        fields: &ArchetypeFields,
+        label: String,
+        sources: &mut Vec<String>,
+    ) -> Result<String, EntityDiagnostic> {
+        match self {
+            Self::State(flag) => {
+                fields.resolve_reference(definition, label, &flag.field_reference())?;
+                sources.push(flag.dirty_objective());
+                Ok(flag.objective())
+            }
+            Self::Portable(objective) => Ok(objective.clone()),
+        }
+    }
 }
 
 fn is_living<K: KnownEntityKind>() -> bool {
@@ -3842,24 +3863,24 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalEffect { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
+            let objective = flag.resolve(
                 definition,
+                fields,
                 format!("property[{index}] conditional effect"),
-                &flag.field_reference(),
+                &mut sources,
             )?;
-            sources.push(flag.dirty_objective());
             let seconds = binding.duration().get().div_ceil(20);
             (
                 vec![
                     format!(
                         "execute if score @s {} matches 1 run effect give @s {} {seconds} {} true",
-                        flag.objective(),
+                        objective,
                         binding.effect(),
                         binding.amplifier_value()
                     ),
                     format!(
                         "execute unless score @s {} matches 1 run effect clear @s {}",
-                        flag.objective(),
+                        objective,
                         binding.effect()
                     ),
                 ],
@@ -3897,10 +3918,11 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalEquipment { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
+            let objective = flag.resolve(
                 definition,
+                fields,
                 format!("property[{index}] conditional equipment"),
-                &flag.field_reference(),
+                &mut sources,
             )?;
             binding
                 .stack()
@@ -3910,19 +3932,18 @@ fn compile_property(
                     extension: binding.property_key().to_string(),
                     detail: error.to_string(),
                 })?;
-            sources.push(flag.dirty_objective());
             let slot = equipment_slot(binding.slot());
             (
                 vec![
                     format!(
                         "execute if score @s {} matches 1 run item replace entity @s {slot} with {} {}",
-                        flag.objective(),
+                        objective,
                         binding.stack(),
                         binding.stack().count_value()
                     ),
                     format!(
                         "execute unless score @s {} matches 1 run item replace entity @s {slot} with minecraft:air",
-                        flag.objective()
+                        objective
                     ),
                 ],
                 binding.ownership_policy(),
@@ -3977,20 +3998,12 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalTag { flag, binding } => {
             binding.validate(&id)?;
-            let objective = match flag {
-                ArchetypeTagCondition::State(flag) => {
-                    fields.resolve_reference(
-                        definition,
-                        format!("property[{index}] conditional tag"),
-                        &flag.field_reference(),
-                    )?;
-                    sources.push(flag.dirty_objective());
-                    flag.objective()
-                }
-                // Portable validation already checks the field type and
-                // component membership before resolving the objective.
-                ArchetypeTagCondition::Portable(objective) => objective.clone(),
-            };
+            let objective = flag.resolve(
+                definition,
+                fields,
+                format!("property[{index}] conditional tag"),
+                &mut sources,
+            )?;
             (
                 vec![
                     format!(

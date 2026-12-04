@@ -419,6 +419,19 @@ Sand conservatively checks runtime indices and indices through views for
 overlap. A local borrow can cross a wait. A borrow of shared State must
 complete synchronously. Call functions with borrowed parameters directly.
 
+Use `&[T]` for a read-only collection parameter. It accepts an array, a vector,
+or a borrowed range view. The callee can read its length, index it, iterate it,
+or take a narrower view. Sand captures the selected elements in the
+invocation's frame, so read-only slice parameters can cross a wait.
+
+```rust,ignore
+fn total(values: &[number]) -> number {
+    let mut sum = 0;
+    for value in values { sum += value; }
+    return sum;
+}
+```
+
 ### Maps and sets
 
 Run `sand lang add collections` from your project directory to install an
@@ -1482,6 +1495,24 @@ loaded reconciliation ticks. `MaxHealth` uses health points, where two points
 equal one heart. On release, the archetype stops applying the attribute and the
 entity retains the last applied base value.
 
+Zombie archetypes can own equipment slots and refresh native effects. Add
+`when: State.flag` to equip or apply the effect only while that boolean is
+true. Clearing the flag or releasing the archetype removes its owned
+equipment and effects.
+
+```rust,ignore
+entity state GuardLoadout { armed: bool = false }
+
+archetype EquippedGuard {
+    entity: Entity::Zombie,
+    components: [GuardLoadout],
+    bindings: [
+        { equipment: EquipmentSlot::Head, item: Item::IronHelmet, when: GuardLoadout.armed },
+        { effect: Effect::Speed, seconds: 5, level: 2, when: GuardLoadout.armed },
+    ],
+}
+```
+
 ### Retained entity references
 
 `EntityRef` stores a persistent, pack-owned entity identity in a local, State
@@ -2114,6 +2145,16 @@ terrain GraniteRidge {
 ```
 
 ### Configuring and placing terrain features
+
+Declare a `configured_carver` to choose the chance and start heights for
+vanilla caves, then list it in a biome's `carvers`. Sand emits the native
+carver format for the target Minecraft version.
+
+```rust,ignore
+configured_carver ShallowCaves { probability: 0.15, min_y: 4, max_y: 24 }
+
+biome Foothills { carvers: [ShallowCaves] }
+```
 
 Use `configured_feature` to choose what generates. Use one or more
 `placed_feature` declarations to choose where and how often it generates.

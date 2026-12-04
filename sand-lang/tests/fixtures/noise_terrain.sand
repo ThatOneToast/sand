@@ -23,7 +23,13 @@ terrain QuartzHills {
 
 dimension Hills { biome: Biome::Plains, noise_settings: QuartzHills }
 
-biome QuartzGrove {}
+configured_carver ShallowCaves {
+    probability: 0.4,
+    min_y: 0,
+    max_y: 16,
+}
+
+biome QuartzGrove { carvers: [ShallowCaves] }
 
 terrain LayeredHills {
     min_y: 0,

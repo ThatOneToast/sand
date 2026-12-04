@@ -203,6 +203,8 @@ fn archetype_bindings_use_canonical_native_initialization_reconciliation_and_cle
         "$attribute @s minecraft:max_health base set $(value)",
         "$attribute @s minecraft:movement_speed base set $(value)",
         "double 0.001 run scoreboard players get @s",
+        "item replace entity @s armor.head with minecraft:iron_helmet",
+        "effect give @s minecraft:speed 5 1 true",
     ] {
         assert!(commands.contains(expected), "{expected}");
     }
@@ -244,6 +246,11 @@ fn archetype_bindings_reject_invalid_ownership_and_fields() {
             "Attribute::MovementSpeed",
             "Attribute::MaxHealth",
             "owned by both",
+        ),
+        (
+            "equipment: EquipmentSlot::Head",
+            "equipment: EquipmentSlot::Body",
+            "no equipment slot named",
         ),
     ] {
         let analysis = analyze_one(&BINDINGS.replacen(old, invalid, 1));

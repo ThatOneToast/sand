@@ -3774,6 +3774,38 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
         "${1:on_rejected}",
     ),
     f(
+        "configured_carver",
+        "probability",
+        FieldKind::Number,
+        true,
+        "Chance of carving per chunk, from 0 to 1.",
+        "${1:0.15}",
+    ),
+    f(
+        "configured_carver",
+        "min_y",
+        FieldKind::Number,
+        true,
+        "Lowest sampled cave height.",
+        "${1:0}",
+    ),
+    f(
+        "configured_carver",
+        "max_y",
+        FieldKind::Number,
+        true,
+        "Highest sampled cave height.",
+        "${1:64}",
+    ),
+    f(
+        "biome",
+        "carvers",
+        FieldKind::ResourceId,
+        false,
+        "Ordered cave carver names or IDs.",
+        "[${1:ShallowCaves}]",
+    ),
+    f(
         "configured_feature",
         "simple_block",
         FieldKind::ResourceId,
@@ -4457,6 +4489,10 @@ pub const DATA_KINDS: &[(&str, &str)] = &[
     (
         "template_pool",
         "`template_pool Name { ... }` selects weighted NBT pieces for a jigsaw structure.",
+    ),
+    (
+        "configured_carver",
+        "`configured_carver Name { ... }` creates a native cave carver for a biome.",
     ),
     (
         "configured_feature",

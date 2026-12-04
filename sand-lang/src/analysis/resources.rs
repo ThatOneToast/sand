@@ -1074,6 +1074,35 @@ impl Cx {
                     },
                     None => BTreeMap::new(),
                 };
+                let carvers = if let Some(field) = get("carvers") {
+                    let DataValue::Array(entries, _) = &field.value else {
+                        self.error(
+                            "biome",
+                            file,
+                            field.value.span(),
+                            "expected a list of carver names",
+                        );
+                        return;
+                    };
+                    let Some(carvers) = entries
+                        .iter()
+                        .map(|entry| {
+                            self.data_worldgen_reference(
+                                module,
+                                file,
+                                entry,
+                                DefKind::ConfiguredCarver,
+                            )
+                            .map(Into::into)
+                        })
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        return;
+                    };
+                    carvers
+                } else {
+                    Vec::new()
+                };
                 let mut color =
                     |name| get(name).and_then(|field| self.data_biome_color(file, &field.value));
                 let biome = pc::CustomBiome {
@@ -1091,6 +1120,7 @@ impl Cx {
                         .and_then(|field| self.data_biome_spawners(module, file, &field.value))
                         .unwrap_or_default(),
                     features,
+                    carvers,
                     spawn_costs: get("spawn_costs")
                         .and_then(|field| self.data_biome_spawn_costs(module, file, &field.value))
                         .unwrap_or_default(),
@@ -1102,6 +1132,32 @@ impl Cx {
                     data.name.span,
                 ));
                 out.biomes.push(biome);
+            }
+            DataKind::ConfiguredCarver => {
+                let (Some(probability), Some(min), Some(max)) =
+                    (get("probability"), get("min_y"), get("max_y"))
+                else {
+                    return;
+                };
+                let (Some(probability), Some(min_y), Some(max_y)) = (
+                    self.data_biome_number(module, file, &probability.value),
+                    self.data_int(module, file, &min.value, -2032, 2031),
+                    self.data_int(module, file, &max.value, -2032, 2031),
+                ) else {
+                    return;
+                };
+                self.pointers.push((
+                    module_id,
+                    format!("/cave_carvers/{}", out.cave_carvers.len()),
+                    file,
+                    data.name.span,
+                ));
+                out.cave_carvers.push(pc::CaveCarver {
+                    id: location,
+                    probability,
+                    min_y: min_y as i32,
+                    max_y: max_y as i32,
+                });
             }
             DataKind::ConfiguredFeature => {
                 let span = data.name.span;
@@ -2412,14 +2468,17 @@ impl Cx {
                     entry,
                     "archetype binding",
                     &[],
-                    &["entity_tag", "when", "native", "attribute", "value"],
+                    &["entity_tag", "when", "native", "attribute", "value", "effect", "seconds", "level", "equipment", "item"],
                 )?;
+                let safe_fields = |allowed: &[&str]| fields.keys().all(|key| allowed.contains(key));
                 match (
                     fields.get("entity_tag"),
                     fields.get("native"),
                     fields.get("attribute"),
+                    fields.get("effect"),
+                    fields.get("equipment"),
                 ) {
-                    (Some(name), None, None) if !fields.contains_key("value") => {
+                    (Some(name), None, None, None, None) if safe_fields(&["entity_tag", "when"]) => {
                         let name = self.data_label_name(file, name, "archetype", "entity tag")?;
                         let when = match fields.get("when") {
                             Some(field) => Some(self.data_boolean_state(module, file, field)?),
@@ -2427,7 +2486,7 @@ impl Cx {
                         };
                         Some(pc::ArchetypeBinding::Tag { name, when })
                     }
-                    (None, Some(property), None) if !fields.contains_key("when") => {
+                    (None, Some(property), None, None, None) if safe_fields(&["native", "value"]) => {
                         let expr = self.data_expr(file, property, "a native entity flag name")?;
                         let property = match expr {
                             Expr::Path(path) if path.segments.len() == 1 => {
@@ -2464,7 +2523,7 @@ impl Cx {
                             value: self.data_bool(file, value)?,
                         })
                     }
-                    (None, None, Some(attribute)) if !fields.contains_key("when") => {
+                    (None, None, Some(attribute), None, None) if safe_fields(&["attribute", "value"]) => {
                         let expr = self.data_expr(file, attribute, "an Attribute value")?;
                         let attribute = self.vanilla_value(module, file, expr, "Attribute")?;
                         let value = fields.get("value");
@@ -2493,9 +2552,48 @@ impl Cx {
                         );
                         None
                     }
+                    (None, None, None, Some(effect), None) if safe_fields(&["effect", "seconds", "level", "when"]) => {
+                        let expr = self.data_expr(file, effect, "an Effect value")?;
+                        let effect = self.vanilla_value(module, file, expr, "Effect")?;
+                        let seconds = match fields.get("seconds") {
+                            Some(value) => self.data_int(module, file, value, 1, 1_000_000)? as u32,
+                            None => 10,
+                        };
+                        let level = match fields.get("level") {
+                            Some(value) => self.data_int(module, file, value, 1, 256)?,
+                            None => 1,
+                        };
+                        let when = match fields.get("when") {
+                            Some(value) => Some(self.data_boolean_state(module, file, value)?),
+                            None => None,
+                        };
+                        Some(pc::ArchetypeBinding::Effect { effect, seconds, amplifier: (level - 1) as u8, when })
+                    }
+                    (None, None, None, None, Some(slot)) if safe_fields(&["equipment", "item", "when"]) => {
+                        let expr = self.data_expr(file, slot, "an EquipmentSlot value")?;
+                        let id = self.vanilla_value(module, file, expr, "EquipmentSlot")?;
+                        let slot = match serde_json::from_value(serde_json::Value::String(id)) {
+                            Ok(slot) => slot,
+                            Err(_) => {
+                                self.error("archetype", file, slot.span(), "expected a supported EquipmentSlot");
+                                return None;
+                            }
+                        };
+                        let Some(item) = fields.get("item") else {
+                            self.error("archetype", file, entry.span(), "equipment bindings need an `item`");
+                            return None;
+                        };
+                        let expr = self.data_expr(file, item, "an Item value")?;
+                        let item = self.vanilla_value(module, file, expr, "Item")?;
+                        let when = match fields.get("when") {
+                            Some(value) => Some(self.data_boolean_state(module, file, value)?),
+                            None => None,
+                        };
+                        Some(pc::ArchetypeBinding::Equipment { slot, item, when })
+                    }
                     _ => {
                         self.error("archetype", file, entry.span(),
-                        "use `entity_tag` with optional `when`, or `native` or `attribute` with `value`");
+                        "expected a tag, native flag, attribute, effect, or equipment binding with its corresponding fields");
                         None
                     }
                 }

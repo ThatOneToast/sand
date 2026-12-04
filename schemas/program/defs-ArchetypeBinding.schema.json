@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Native entity tags, flags, and attributes managed by an archetype.",
+  "description": "Native tags, flags, attributes, effects and equipment owned by an archetype.",
   "oneOf": [
     {
       "additionalProperties": false,
@@ -77,6 +77,86 @@
         "kind",
         "attribute",
         "value"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Apply and refresh an owned native status effect.",
+      "properties": {
+        "amplifier": {
+          "default": 0,
+          "description": "Zero-based amplifier.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "effect": {
+          "description": "Native effect identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "effect",
+          "type": "string"
+        },
+        "seconds": {
+          "description": "Duration per refresh, in seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean component field."
+        }
+      },
+      "required": [
+        "kind",
+        "effect",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Own an equipment slot, optionally equipped while a flag is true.",
+      "properties": {
+        "item": {
+          "description": "Vanilla or authored item identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "equipment",
+          "type": "string"
+        },
+        "slot": {
+          "$ref": "defs-EquipmentSlot.schema.json",
+          "description": "Native equipment slot."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "defs-FieldReference.schema.json"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional boolean component field."
+        }
+      },
+      "required": [
+        "kind",
+        "slot",
+        "item"
       ],
       "type": "object"
     }

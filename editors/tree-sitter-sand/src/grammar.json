@@ -986,6 +986,10 @@
                 },
                 {
                   "type": "STRING",
+                  "value": "configured_carver"
+                },
+                {
+                  "type": "STRING",
                   "value": "placed_feature"
                 },
                 {
@@ -2760,30 +2764,73 @@
           "type": "CHOICE",
           "members": [
             {
+              "type": "FIELD",
+              "name": "type",
+              "content": {
+                "type": "SYMBOL",
+                "name": "slice_type"
+              }
+            },
+            {
               "type": "SEQ",
               "members": [
                 {
-                  "type": "STRING",
-                  "value": "&"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "&"
+                        },
+                        {
+                          "type": "STRING",
+                          "value": "mut"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
                 },
                 {
-                  "type": "STRING",
-                  "value": "mut"
+                  "type": "FIELD",
+                  "name": "type",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "type"
+                  }
                 }
               ]
-            },
-            {
-              "type": "BLANK"
             }
           ]
+        }
+      ]
+    },
+    "slice_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "&"
+        },
+        {
+          "type": "STRING",
+          "value": "["
         },
         {
           "type": "FIELD",
-          "name": "type",
+          "name": "element",
           "content": {
             "type": "SYMBOL",
             "name": "type"
           }
+        },
+        {
+          "type": "STRING",
+          "value": "]"
         }
       ]
     },

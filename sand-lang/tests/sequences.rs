@@ -310,6 +310,11 @@ fn mutable_views_reject_overlapping_access_and_explicit_borrows_reject_aliasing(
             "append_later(Extra.items);",
             "held across a wait must be local",
         ),
+        (
+            "for value in items { total += value; }",
+            "items[0] = 1;",
+            "this borrowed view is read-only",
+        ),
     ] {
         let source = format!(
             "{}\nglobal state Extra {{ items: Vec<number> }}",

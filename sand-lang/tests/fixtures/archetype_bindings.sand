@@ -1,7 +1,7 @@
 #![pack(namespace = "archetype_bindings", minecraft = "26.2")]
 entity state Memory { charged: bool = false }
 entity state Other { enabled: bool = false }
-entity state GuardStats { hearts: number = 32, speed: float = 0.125 }
+entity state GuardStats { hearts: number = 32, speed: float = 0.125, armed: bool = false }
 
 archetype Sentinel {
     entity: Entity::ArmorStand,
@@ -19,6 +19,8 @@ archetype Guard {
     bindings: [
         { attribute: Attribute::MaxHealth, value: GuardStats.hearts },
         { attribute: Attribute::MovementSpeed, value: GuardStats.speed },
+        { equipment: EquipmentSlot::Head, item: Item::IronHelmet, when: GuardStats.armed },
+        { effect: Effect::Speed, seconds: 5, level: 2, when: GuardStats.armed },
     ],
 }
 
@@ -30,4 +32,7 @@ pub fn attach_guard() { attach_archetype(Guard); }
 pub fn upgrade_guard() {
     GuardStats.hearts = 48;
     GuardStats.speed = 0.25;
+    GuardStats.armed = true;
 }
+pub fn disarm_guard() { GuardStats.armed = false; }
+pub fn release_guard() { release_archetype(Guard); }

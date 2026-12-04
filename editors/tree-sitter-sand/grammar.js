@@ -90,7 +90,7 @@ module.exports = grammar({
       seq(
         repeat($.attribute),
         optional($.visibility),
-        field('kind', alias(choice('item', 'recipe', 'tag', 'bossbar', 'loot', 'damage_type', 'predicate', 'advancement', 'dialog', 'dimension_type', 'dimension', 'biome', 'structure_template', 'structure_set', 'jigsaw_structure', 'template_pool', 'ore_feature', 'configured_feature', 'placed_feature', 'noise', 'density_function', 'terrain', 'inventory_transfer', 'checkpoint', 'encounter', 'roster', 'status_effect', 'vfx', 'archetype', 'hud', 'menu', 'projectile', 'progression', 'session', 'ability', 'combat', 'job', 'scene'), $.data_kind)),
+        field('kind', alias(choice('item', 'recipe', 'tag', 'bossbar', 'loot', 'damage_type', 'predicate', 'advancement', 'dialog', 'dimension_type', 'dimension', 'biome', 'structure_template', 'structure_set', 'jigsaw_structure', 'template_pool', 'ore_feature', 'configured_feature', 'configured_carver', 'placed_feature', 'noise', 'density_function', 'terrain', 'inventory_transfer', 'checkpoint', 'encounter', 'roster', 'status_effect', 'vfx', 'archetype', 'hud', 'menu', 'projectile', 'progression', 'session', 'ability', 'combat', 'job', 'scene'), $.data_kind)),
         field('name', $.identifier),
         optional(seq(':', field('type', $.type))),
         $.data_object,
@@ -232,7 +232,8 @@ module.exports = grammar({
         field('body', $.block),
       ),
     parameters: ($) => seq('(', commaSep(choice($.receiver, $.parameter)), ')'),
-    parameter: ($) => seq(optional($.mutable_specifier), field('name', $.identifier), ':', optional(seq('&', 'mut')), field('type', $.type)),
+    parameter: ($) => seq(optional($.mutable_specifier), field('name', $.identifier), ':', choice(field('type', $.slice_type), seq(optional(seq('&', 'mut')), field('type', $.type)))),
+    slice_type: ($) => seq('&', '[', field('element', $.type), ']'),
 
     // ── Statements ─────────────────────────────────────────────────────────
     block: ($) => seq('{', repeat($._statement), '}'),

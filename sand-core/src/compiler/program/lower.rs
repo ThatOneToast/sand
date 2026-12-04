@@ -827,6 +827,18 @@ pub(super) fn lower(
             })?;
             lower.records.push(record);
         }
+        for (index, carver) in module.cave_carvers.iter().enumerate() {
+            let record =
+                records::component_to_record(&carver.component(), Some(&ctx)).map_err(|error| {
+                    vec![Diagnostic::error(
+                        "SAND_PROGRAM_RESOURCE",
+                        &owner,
+                        &format!("/cave_carvers/{index}"),
+                        error.to_string(),
+                    )]
+                })?;
+            lower.records.push(record);
+        }
         for (index, terrain) in module.noise_terrains.iter().enumerate() {
             let record = records::component_to_record(&terrain.component(), Some(&ctx)).map_err(
                 |error| {
@@ -1484,6 +1496,9 @@ fn custom_biome_component(source: &CustomBiome) -> sand_components::Biome {
         for feature in features {
             biome = biome.feature(*step, feature.clone());
         }
+    }
+    for carver in &source.carvers {
+        biome = biome.carver_step(sand_components::CarvingStep::Air, carver.clone());
     }
     biome
 }
@@ -2586,10 +2601,10 @@ impl Lower<'_> {
         tick: &mut Vec<LifecycleCommand>,
     ) -> Result<PrivateObjectives, Vec<Diagnostic>> {
         use crate::entity::{
-            EntityNbtBinding, EntityNbtValue, EntityTag, OwnershipPolicy, RefreshPolicy,
-            TagBinding,
+            EffectBinding, EntityNbtBinding, EntityNbtValue, EntityTag, EquipmentBinding,
+            OwnershipPolicy, RefreshPolicy, TagBinding,
             archetype::{
-                ArchetypeComponent, ArchetypeDefinition, ArchetypeProperty, ArchetypeTagCondition,
+                ArchetypeComponent, ArchetypeDefinition, ArchetypeFlagCondition, ArchetypeProperty,
                 compile_definitions,
             },
         };
@@ -2617,42 +2632,103 @@ impl Lower<'_> {
                         )
                     })
                     .collect();
+                let condition = |field: &FieldReference| {
+                    ArchetypeFlagCondition::Portable(state_objective(
+                        &field.state.to_string(),
+                        &field.field,
+                    ))
+                };
                 let properties = source
                     .bindings
                     .iter()
-                    .map(|binding| match binding {
-                        ArchetypeBinding::Tag { name, when } => {
-                            let tag = EntityTag::new(name).expect("validated entity tag");
-                            let binding = TagBinding::new(tag).ownership(OwnershipPolicy::Exact);
-                            match when {
-                                Some(field) => ArchetypeProperty::ConditionalTag {
-                                    flag: ArchetypeTagCondition::Portable(state_objective(
-                                        &field.state.to_string(),
-                                        &field.field,
-                                    )),
-                                    binding: binding.refresh(RefreshPolicy::Every(Ticks::new(1))),
-                                },
-                                None => ArchetypeProperty::Tag(binding),
+                    .map(|binding| {
+                        Ok(match binding {
+                            ArchetypeBinding::Tag { name, when } => {
+                                let tag = EntityTag::new(name).expect("validated entity tag");
+                                let binding =
+                                    TagBinding::new(tag).ownership(OwnershipPolicy::Exact);
+                                match when {
+                                    Some(field) => ArchetypeProperty::ConditionalTag {
+                                        flag: condition(field),
+                                        binding: binding
+                                            .refresh(RefreshPolicy::Every(Ticks::new(1))),
+                                    },
+                                    None => ArchetypeProperty::Tag(binding),
+                                }
                             }
-                        }
-                        ArchetypeBinding::NativeFlag { property, value } => ArchetypeProperty::Nbt(
-                            EntityNbtBinding::new(*property, EntityNbtValue::Boolean(*value))
+                            ArchetypeBinding::NativeFlag { property, value } => {
+                                ArchetypeProperty::Nbt(
+                                    EntityNbtBinding::new(
+                                        *property,
+                                        EntityNbtValue::Boolean(*value),
+                                    )
+                                    .ownership(OwnershipPolicy::Exact)
+                                    .refresh(RefreshPolicy::Initialize),
+                                )
+                            }
+                            ArchetypeBinding::Attribute { attribute, value } => {
+                                ArchetypeProperty::PortableAttribute {
+                                    attribute: ArchetypeBinding::zombie_attribute(attribute)
+                                        .expect("validated zombie attribute"),
+                                    objective: state_objective(
+                                        &value.score.state.to_string(),
+                                        &value.score.field,
+                                    ),
+                                    scale: value.scale,
+                                }
+                            }
+                            ArchetypeBinding::Effect {
+                                effect,
+                                seconds,
+                                amplifier,
+                                when,
+                            } => {
+                                let binding = EffectBinding::new(
+                                    effect.parse().expect("validated effect"),
+                                    Ticks::new(seconds * 20),
+                                )
+                                .amplifier(*amplifier)
                                 .ownership(OwnershipPolicy::Exact)
-                                .refresh(RefreshPolicy::Initialize),
-                        ),
-                        ArchetypeBinding::Attribute { attribute, value } => {
-                            ArchetypeProperty::PortableAttribute {
-                                attribute: ArchetypeBinding::zombie_attribute(attribute)
-                                    .expect("validated zombie attribute"),
-                                objective: state_objective(
-                                    &value.score.state.to_string(),
-                                    &value.score.field,
-                                ),
-                                scale: value.scale,
+                                .refresh(RefreshPolicy::Every(Ticks::new(1)));
+                                match when {
+                                    Some(field) => ArchetypeProperty::ConditionalEffect {
+                                        flag: condition(field),
+                                        binding,
+                                    },
+                                    None => ArchetypeProperty::Effect(binding),
+                                }
                             }
-                        }
+                            ArchetypeBinding::Equipment { slot, item, when } => {
+                                use sand_components::IntoItemStack;
+                                let stack = if let Some(custom) = self.custom_items.get(item) {
+                                    custom.try_into_item_stack().map_err(|error| {
+                                        vec![Diagnostic::error(
+                                            "SAND_PROGRAM_ARCHETYPE",
+                                            &module.id.to_string(),
+                                            &format!("/archetypes/{index}/bindings"),
+                                            error.to_string(),
+                                        )]
+                                    })?
+                                } else {
+                                    sand_components::ItemStack::new(
+                                        item.parse().expect("validated item"),
+                                    )
+                                };
+                                let binding = EquipmentBinding::new(*slot, stack)
+                                    .ownership(OwnershipPolicy::Exact)
+                                    .refresh(RefreshPolicy::Every(Ticks::new(1)));
+                                let binding = Box::new(binding);
+                                match when {
+                                    Some(field) => ArchetypeProperty::ConditionalEquipment {
+                                        flag: condition(field),
+                                        binding,
+                                    },
+                                    None => ArchetypeProperty::Equipment(binding),
+                                }
+                            }
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
                 definitions.push(ArchetypeDefinition::portable(
                     source,
                     source.initialize.as_ref().map(callback),

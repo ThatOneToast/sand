@@ -85,6 +85,7 @@ pub(super) fn validate(
                 .checked_add(module.noises.len())?
                 .checked_add(module.density_functions.len())?
                 .checked_add(module.noise_terrains.len())?
+                .checked_add(module.cave_carvers.len())?
                 .checked_add(
                     module
                         .flows
@@ -1716,6 +1717,7 @@ pub(super) fn validate(
                                         .any(|field| field.name == reference.field && !field.timer)
                             })
                 };
+                let zombie = archetype.entity.to_string() == "minecraft:zombie";
                 match binding {
                     ArchetypeBinding::Tag { name, when } => {
                         if !ArchetypeBinding::valid_tag(name) {
@@ -1739,9 +1741,7 @@ pub(super) fn validate(
                         }
                     }
                     ArchetypeBinding::Attribute { attribute, value } => {
-                        if archetype.entity.to_string() != "minecraft:zombie"
-                            || ArchetypeBinding::zombie_attribute(attribute).is_none()
-                        {
+                        if !zombie || ArchetypeBinding::zombie_attribute(attribute).is_none() {
                             push(
                                 format!("{pointer}/attribute"),
                                 "attribute bindings support MaxHealth, MovementSpeed, AttackDamage and Armor on zombies".into(),
@@ -1755,6 +1755,48 @@ pub(super) fn validate(
                                 format!("{pointer}/value/scale"),
                                 "attribute scale must be 1 for number or 1000 for float".into(),
                             );
+                        }
+                    }
+                    ArchetypeBinding::Effect {
+                        effect,
+                        seconds,
+                        when,
+                        ..
+                    } => {
+                        if !zombie {
+                            push(
+                                format!("{pointer}/effect"),
+                                "effect bindings currently require a zombie archetype".into(),
+                            );
+                        }
+                        if !syntax_id(effect) || !available(effect, "minecraft:mob_effect") {
+                            push(
+                                format!("{pointer}/effect"),
+                                format!("unknown effect `{effect}`"),
+                            );
+                        }
+                        if !(1..=1_000_000).contains(seconds) {
+                            push(
+                                format!("{pointer}/seconds"),
+                                "effect duration must be 1..=1000000 seconds".into(),
+                            );
+                        }
+                        if when.as_ref().is_some_and(|field| !composed_score(field)) {
+                            push(format!("{pointer}/when"), "a conditional effect requires a score field of a composed entity State".into());
+                        }
+                    }
+                    ArchetypeBinding::Equipment { slot, item, when } => {
+                        if !zombie || *slot == sand_components::EquipmentSlot::Body {
+                            push(
+                                format!("{pointer}/slot"),
+                                "equipment bindings require a zombie equipment slot".into(),
+                            );
+                        }
+                        if !item_id(item) {
+                            push(format!("{pointer}/item"), format!("unknown item `{item}`"));
+                        }
+                        if when.as_ref().is_some_and(|field| !composed_score(field)) {
+                            push(format!("{pointer}/when"), "conditional equipment requires a score field of a composed entity State".into());
                         }
                     }
                 }
@@ -1926,6 +1968,25 @@ pub(super) fn validate(
                 push(ptr, error.to_string());
             }
         }
+        for (index, carver) in module.cave_carvers.iter().enumerate() {
+            use sand_components::component::DatapackComponent;
+            let ptr = format!("/cave_carvers/{index}");
+            if !resource_ids.insert(format!("cave_carver {}", carver.id)) {
+                push(
+                    format!("{ptr}/id"),
+                    format!("duplicate cave carver `{}`", carver.id),
+                );
+            }
+            if carver.min_y < -2032 || carver.max_y > 2031 || carver.min_y > carver.max_y {
+                push(
+                    ptr.clone(),
+                    "cave carver Y bounds must be ordered and lie in -2032..=2031".into(),
+                );
+            }
+            if let Err(error) = carver.component().validate() {
+                push(ptr, error.to_string());
+            }
+        }
         for (index, terrain) in module.noise_terrains.iter().enumerate() {
             use sand_components::component::DatapackComponent;
             let ptr = format!("/noise_terrains/{index}");
@@ -1988,6 +2049,22 @@ pub(super) fn validate(
         }
         for (index, biome) in module.biomes.iter().enumerate() {
             let ptr = format!("/biomes/{index}");
+            let carver_registry = if target
+                .as_ref()
+                .is_some_and(|profile| profile.caps().is_at_least(26, 3, 0))
+            {
+                "minecraft:worldgen/carver"
+            } else {
+                "minecraft:worldgen/configured_carver"
+            };
+            for (index, carver) in biome.carvers.iter().enumerate() {
+                if !available(&carver.to_string(), carver_registry) {
+                    push(
+                        format!("{ptr}/carvers/{index}"),
+                        format!("unknown cave carver `{carver}`"),
+                    );
+                }
+            }
             if !resource_ids.insert(format!("biome {}", biome.id)) {
                 push(
                     format!("{ptr}/id"),

@@ -875,19 +875,19 @@ pub struct EntityArchetypeDefinition {
     pub bindings: Vec<ArchetypeBinding>,
 }
 
-/// Native entity tags, flags, and attributes managed by an archetype.
+/// Native tags, flags, attributes, effects and equipment owned by an archetype.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[sand_macros::api(
  registry = sand_api_contract, path = "sand::advanced::compiler::ArchetypeBinding", module = "sand::advanced::compiler",
- summary = "Native entity tags, flags, and attributes managed by an archetype.",
+ summary = "Native tags, flags, attributes, effects and equipment owned by an archetype.",
  context = "Bindings are applied at initialization and repaired through canonical archetype reconciliation.",
  minecraft = "Materializes native entity tags, NBT flags, and base attributes.",
  use_when = ["Projecting an archetype's State or defaults into native entity behavior"],
  avoid_when = ["Recording gameplay data referenced exclusively by Sand functions"],
  example = "use sand::advanced::compiler::ArchetypeBinding;",
- variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State."),
- variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component.")),
+ variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State.", Effect = "Apply an owned native effect.", Equipment = "Own a native equipment slot."),
+ variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component."), Effect(effect = "Native effect identity.", seconds = "Duration per refresh.", amplifier = "Zero-based effect amplifier.", when = "Optional boolean component field."), Equipment(slot = "Native equipment slot.", item = "Item identity.", when = "Optional boolean component field.")),
 )]
 pub enum ArchetypeBinding {
     /// Own a native entity tag, optionally gated by State.
@@ -911,6 +911,29 @@ pub enum ArchetypeBinding {
         attribute: String,
         /// Numeric field from a composed State component.
         value: ScaledField,
+    },
+    /// Apply and refresh an owned native status effect.
+    Effect {
+        /// Native effect identity.
+        effect: String,
+        /// Duration per refresh, in seconds.
+        seconds: u32,
+        /// Zero-based amplifier.
+        #[serde(default)]
+        amplifier: u8,
+        /// Optional boolean component field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<FieldReference>,
+    },
+    /// Own an equipment slot, optionally equipped while a flag is true.
+    Equipment {
+        /// Native equipment slot.
+        slot: sand_components::EquipmentSlot,
+        /// Vanilla or authored item identity.
+        item: String,
+        /// Optional boolean component field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<FieldReference>,
     },
 }
 
@@ -1078,7 +1101,7 @@ impl OreFeatureDefinition {
  minecraft = "Lowers through Biome, BiomeEffects, and the shared weighted spawn model to a native worldgen biome.",
  use_when = ["Giving an authored dimension its own climate and colors"],
  avoid_when = ["Declaring placed features or terrain carvers"],
- fields(id = "Biome identity.", precipitation = "Whether rain or snow occurs.", temperature = "Climate temperature.", downfall = "Humidity from zero to one.", fog_color = "Fog RGB.", water_color = "Water surface RGB.", water_fog_color = "Underwater fog RGB.", sky_color = "Sky RGB.", grass_color = "Grass RGB override.", foliage_color = "Foliage RGB override.", spawners = "Ordered weighted entries within each mob category.", spawn_costs = "Population density budgets and charges by entity type.", features = "Ordered placed-feature references in each terrain generation step."),
+ fields(id = "Biome identity.", precipitation = "Whether rain or snow occurs.", temperature = "Climate temperature.", downfall = "Humidity from zero to one.", fog_color = "Fog RGB.", water_color = "Water surface RGB.", water_fog_color = "Underwater fog RGB.", sky_color = "Sky RGB.", grass_color = "Grass RGB override.", foliage_color = "Foliage RGB override.", spawners = "Ordered weighted entries within each mob category.", spawn_costs = "Population density budgets and charges by entity type.", features = "Ordered placed-feature references in each terrain generation step.", carvers = "Ordered native cave carvers."),
  example = "use sand::advanced::compiler::CustomBiome;",
 )]
 pub struct CustomBiome {
@@ -1122,6 +1145,10 @@ pub struct CustomBiome {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(with = "BTreeMap<sand_components::GenerationStep, Vec<String>>")]
     pub features: BTreeMap<sand_components::GenerationStep, Vec<sand_components::PlacedFeatureId>>,
+    /// Native cave carvers in declaration order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<String>")]
+    pub carvers: Vec<sand_components::ConfiguredCarverId>,
 }
 
 /// One eligible child attack run by a player encounter.

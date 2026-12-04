@@ -4370,6 +4370,10 @@
         "required": true,
         "types": [
           {
+            "type": "slice_type",
+            "named": true
+          },
+          {
             "type": "type",
             "named": true
           }
@@ -4965,6 +4969,22 @@
     "type": "self",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "slice_type",
+    "named": true,
+    "fields": {
+      "element": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "source_file",

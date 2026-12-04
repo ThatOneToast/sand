@@ -1263,6 +1263,7 @@ impl Cx {
         // A self-call or an argument expression can overwrite the callee's
         // parameter slots. Borrowed calls also retain the evaluated address.
         let staged = !slots.writebacks.is_empty()
+            || !slots.slice_params.is_empty()
             || body.owner == Some(def)
             || slots
                 .params
@@ -1272,6 +1273,12 @@ impl Cx {
         let mut values = Vec::with_capacity(exprs.len());
         if staged {
             for (index, ((_, _, param_ty), expr)) in slots.params.iter().zip(&exprs).enumerate() {
+                if slots.slice_params.contains_key(&index) {
+                    let temp = self.temp(body);
+                    self.emit_slice_argument(body, &temp, *param_ty, expr, ops)?;
+                    values.push(Value::Read(temp));
+                    continue;
+                }
                 if let Some(writeback) = slots
                     .writebacks
                     .iter()

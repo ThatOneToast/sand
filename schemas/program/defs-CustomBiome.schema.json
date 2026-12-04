@@ -3,6 +3,13 @@
   "additionalProperties": false,
   "description": "Climate, visual settings, and natural spawn rules for a native custom biome.",
   "properties": {
+    "carvers": {
+      "description": "Native cave carvers in declaration order.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "downfall": {
       "description": "Humidity from zero to one. Defaults to 0.5.",
       "format": "float",

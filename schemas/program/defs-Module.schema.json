@@ -38,6 +38,13 @@
       },
       "type": "array"
     },
+    "cave_carvers": {
+      "description": "Native cave carvers referenced by custom biomes.",
+      "items": {
+        "$ref": "defs-CaveCarver.schema.json"
+      },
+      "type": "array"
+    },
     "checkpoints": {
       "description": "Player-owned State checkpoint definitions.",
       "items": {

@@ -48,6 +48,17 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
             "noise_terrain:quartz_grove"
         );
         assert_eq!(entries[1]["if_true"]["anchor"]["absolute"], 8);
+        assert_eq!(
+            resource("worldgen/biome/quartz_grove")["carvers"],
+            serde_json::json!(["noise_terrain:shallow_caves"])
+        );
+        let carver = if version == "26.2" {
+            resource("worldgen/configured_carver/shallow_caves")["config"].clone()
+        } else {
+            resource("worldgen/carver/shallow_caves")
+        };
+        assert_eq!(carver["probability"], 0.4);
+        assert_eq!(carver["y"]["max_inclusive"]["absolute"], 16);
         if version == "26.2" {
             assert_eq!(noise["firstOctave"], -7);
             assert_eq!(noise["amplitudes"][1], 0.5);

@@ -2,7 +2,7 @@
 //!
 //! This module types biome ambient sound environment attributes, the
 //! `temperature_modifier` field, the per-generation-step `features`
-//! list-of-lists, and the step-grouped `carvers` map — see
+//! list-of-lists, and the ordered `carvers` list — see
 //! [`Biome::ambient_sounds`], [`Biome::temperature_modifier`],
 //! [`Biome::feature`], [`Biome::carver_step`], [`Biome::spawners`], and
 //! [`Biome::spawn_costs`]. Explicit raw setters support unsupported schemas.
@@ -627,16 +627,15 @@ impl BiomeEffects {
     path = "sand::component::CarvingStep",
     aliases = ["sand::prelude::CarvingStep"],
     module = "sand::component",
-    summary = "A vanilla carving step. Biomes group configured carvers by the step in which they run.",
-    context = "A vanilla carving step. Biomes group configured carvers by the step in which they run. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.",
+    summary = "A vanilla carving step. Sand orders carver references by the declared step.",
+    context = "A vanilla carving step. Sand orders carver references by the declared step. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.",
     minecraft = "The value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.",
     use_when = ["Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component"],
     avoid_when = ["Injecting unchecked JSON when the typed schema can represent the resource"],
     example = "use sand::component::CarvingStep;",
     variants(Air = "Carvers that run before surface decoration (most caves and ravines).", Liquid = "Carvers that run after surface decoration and only affect liquids (underwater caves)."),
 )]
-/// A vanilla carving step. Biomes group configured carvers by the step in
-/// which they run.
+/// A vanilla carving step. Sand uses these step labels to order biome carvers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CarvingStep {
     /// Carvers that run before surface decoration (most caves and ravines).
@@ -913,13 +912,13 @@ impl Biome {
         path = "sand::component::Biome::carver_step",
         module = "sand::component",
         kind = "method",
-        summary = "References a configured carver by typed ID under the given carving step (`air` or `liquid`), preserving vanilla's step-grouped map/array shape (`{\"air\": [...], \"liquid\": [...]}`).",
-        context = "References a configured carver by typed ID under the given carving step (`air` or `liquid`), preserving vanilla's step-grouped map/array shape (`{\"air\": [...], \"liquid\": [...]}`). Author the referenced carver with [`ConfiguredCarver`](sand::component::ConfiguredCarver) and pass [`ConfiguredCarver::id`](sand::component::ConfiguredCarver::id) here. Mutually exclusive with [`Biome::raw_carvers`].",
+        summary = "References a configured carver by typed ID under the given carving step (`air` or `liquid`), placing air entries before liquid entries in the native ordered list.",
+        context = "References a configured carver by typed ID under the given carving step (`air` or `liquid`), placing air entries before liquid entries in the native ordered list. Author the referenced carver with [`ConfiguredCarver`](sand::component::ConfiguredCarver) and pass [`ConfiguredCarver::id`](sand::component::ConfiguredCarver::id) here. Mutually exclusive with [`Biome::raw_carvers`].",
         minecraft = "The value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.",
         use_when = ["Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component"],
         avoid_when = ["Injecting unchecked JSON when the typed schema can represent the resource"],
-        params(step = "`step` is used to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), preserving vanilla's step-grouped map/array shape (`{\"air\": [...], \"liquid\": [...]}`).", carver = "`carver` provides the typed Minecraft resource identifier used to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), preserving vanilla's step-grouped map/array shape (`{\"air\": [...], \"liquid\": [...]}`)."),
-        returns = "The `Biome` value with the documented change applied to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), preserving vanilla's step-grouped map/array shape (`{\"air\": [...], \"liquid\": [...]}`).",
+        params(step = "`step` is used to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), placing air entries before liquid entries in the native ordered list.", carver = "`carver` provides the typed Minecraft resource identifier used to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), placing air entries before liquid entries in the native ordered list."),
+        returns = "The `Biome` value with the documented change applied to reference a configured carver by typed ID under the given carving step (`air` or `liquid`), placing air entries before liquid entries in the native ordered list.",
         example = "use sand::prelude::*;\n\nfn demonstrate(biome_value: sand::component::Biome, step: sand::component::CarvingStep, carver: sand::registry::ConfiguredCarverId)  {\n    let updated_biome = biome_value.carver_step(step, carver);\n}",
     )]
     pub fn carver_step(mut self, step: CarvingStep, carver: ConfiguredCarverId) -> Self {
@@ -1109,12 +1108,13 @@ impl DatapackComponent for Biome {
         if let Some(ref v) = self.carvers {
             map.insert("carvers".to_string(), v.clone());
         } else if !self.typed_carvers.is_empty() {
-            let mut carvers = serde_json::Map::new();
-            for (step, ids) in &self.typed_carvers {
-                let ids: Vec<Value> = ids.iter().map(|id| Value::String(id.to_string())).collect();
-                carvers.insert(step.as_str().to_string(), Value::Array(ids));
-            }
-            map.insert("carvers".to_string(), Value::Object(carvers));
+            let carvers = self
+                .typed_carvers
+                .values()
+                .flatten()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            map.insert("carvers".to_string(), serde_json::json!(carvers));
         } else {
             // Biome generation settings require this field even without carvers.
             map.insert("carvers".to_string(), serde_json::json!([]));
@@ -1465,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_carver_step_reference_produces_step_grouped_map() {
+    fn typed_carver_step_reference_produces_ordered_list() {
         let carver = ConfiguredCarverId::minecraft("cave").unwrap();
         let underwater = ConfiguredCarverId::minecraft("underwater_cave").unwrap();
         let biome = Biome::new(location(), effects())
@@ -1474,10 +1474,7 @@ mod tests {
         assert!(biome.validate().is_ok());
         assert_eq!(
             biome.to_json()["carvers"],
-            serde_json::json!({
-                "air": ["minecraft:cave"],
-                "liquid": ["minecraft:underwater_cave"],
-            })
+            serde_json::json!(["minecraft:cave", "minecraft:underwater_cave"])
         );
     }
 

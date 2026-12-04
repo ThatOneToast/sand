@@ -11,7 +11,7 @@ pub use diagnostic::Diagnostic;
 pub use model::{
     AbilityCommand, AbilityCost, AbilityDefinition, Action, Advancement, AdvancementCriterion,
     AdvancementDisplay, Amount, ArchetypeBinding, ArchetypeCommand, Audience, BiomeMatches,
-    BlockDataAddress, BlockMatches, BlockPosition, BossBar, BossBarColor, BossBarStyle,
+    BlockDataAddress, BlockMatches, BlockPosition, BossBar, BossBarColor, BossBarStyle, CaveCarver,
     CheckpointCommand, CheckpointDefinition, CheckpointFieldPair, CombatCritical, CombatDefinition,
     Condition, CookingMethod, CustomBiome, CustomItem, DataField, DataOperand, DataProjection,
     DataReference, DimensionDefinition, DimensionMatches, EncounterAttack, EncounterDefinition,

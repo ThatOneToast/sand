@@ -538,6 +538,8 @@ pub enum DataKind {
     TemplatePool,
     OreFeature,
     ConfiguredFeature,
+    /// A native cave carver.
+    ConfiguredCarver,
     PlacedFeature,
     Noise,
     DensityFunction,
@@ -587,6 +589,7 @@ impl DataKind {
             DataKind::TemplatePool => "template_pool",
             DataKind::OreFeature => "ore_feature",
             DataKind::ConfiguredFeature => "configured_feature",
+            DataKind::ConfiguredCarver => "configured_carver",
             DataKind::PlacedFeature => "placed_feature",
             DataKind::Noise => "noise",
             DataKind::DensityFunction => "density_function",
@@ -665,6 +668,8 @@ pub struct Param {
     pub mutable: bool,
     /// Whether the callee writes the final value back into the caller's place.
     pub borrowed: bool,
+    /// Whether this parameter is a read-only slice.
+    pub slice: bool,
     /// Parameter name.
     pub name: Ident,
     /// Parameter type.

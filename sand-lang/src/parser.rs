@@ -191,14 +191,35 @@ fn parameter(pair: P<'_>) -> Param {
     });
     let first_type = pieces.next().expect("param type");
     let borrowed = first_type.as_rule() == Rule::borrow_param;
-    let ty = value_type(if borrowed {
-        pieces.next().expect("borrowed type")
+    let slice = first_type.as_rule() == Rule::slice_param;
+    let ty = if slice {
+        let span = span(&first_type);
+        let element = value_type(first_type.into_inner().next().expect("slice element type"));
+        Type {
+            span,
+            kind: TypeKind::Applied {
+                path: Path {
+                    segments: vec![Ident {
+                        name: "Vec".to_owned(),
+                        span,
+                    }],
+                    applications: Vec::new(),
+                    span,
+                },
+                arguments: vec![element],
+            },
+        }
     } else {
-        first_type
-    });
+        value_type(if borrowed {
+            pieces.next().expect("borrowed type")
+        } else {
+            first_type
+        })
+    };
     Param {
         mutable: mutable || borrowed,
         borrowed,
+        slice,
         name,
         ty,
         span: s,
@@ -615,6 +636,7 @@ impl Builder<'_> {
                     "template_pool" => DataKind::TemplatePool,
                     "ore_feature" => DataKind::OreFeature,
                     "configured_feature" => DataKind::ConfiguredFeature,
+                    "configured_carver" => DataKind::ConfiguredCarver,
                     "placed_feature" => DataKind::PlacedFeature,
                     "noise" => DataKind::Noise,
                     "density_function" => DataKind::DensityFunction,

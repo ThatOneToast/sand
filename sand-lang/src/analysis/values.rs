@@ -223,6 +223,7 @@ impl Cx {
                 Param {
                     mutable: receiver.mutable,
                     borrowed: receiver.borrowed && receiver.mutable,
+                    slice: false,
                     name: Ident {
                         name: "self".into(),
                         span: self_span,

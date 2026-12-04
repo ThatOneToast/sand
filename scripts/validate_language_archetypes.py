@@ -61,6 +61,20 @@ class ArchetypeHarness(WorldGameplayHarness):
                 f"if score #health archetype_probe matches {health} "
                 f"if score #speed archetype_probe matches {speed}",
             )
+        guard_a = "@e[tag=guard_a,limit=1]"
+        guard_b = "@e[tag=guard_b,limit=1]"
+        self.eventually("GUARD_HELMET", f"if items entity {guard_a} armor.head minecraft:iron_helmet")
+        self.check("GUARD_EFFECT", f'if data entity {guard_a} active_effects[{{id:"minecraft:speed"}}]')
+        self.check("OTHER_EQUIPMENT", f"unless items entity {guard_b} armor.head *")
+        self.check("OTHER_EFFECT", f'unless data entity {guard_b} active_effects[{{id:"minecraft:speed"}}]')
+        self.send(f"execute as {guard_a} run function archetype_bindings:disarm_guard")
+        self.eventually("GUARD_DISARMED", f"unless items entity {guard_a} armor.head *")
+        self.check("GUARD_EFFECT_CLEARED", f'unless data entity {guard_a} active_effects[{{id:"minecraft:speed"}}]')
+        self.send(f"execute as {guard_a} run function archetype_bindings:upgrade_guard")
+        self.eventually("GUARD_REARMED", f"if items entity {guard_a} armor.head minecraft:iron_helmet")
+        self.send(f"execute as {guard_a} run function archetype_bindings:release_guard")
+        self.check("GUARD_EQUIPMENT_RELEASED", f"unless items entity {guard_a} armor.head *")
+        self.check("GUARD_EFFECT_RELEASED", f'unless data entity {guard_a} active_effects[{{id:"minecraft:speed"}}]')
 
 
 def main():

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An ordered material override selected by biome and absolute height.",
+  "properties": {
+    "biome": {
+      "description": "Optional biome identity.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "block": {
+      "$ref": "defs-BlockState.schema.json",
+      "description": "Replacement terrain material."
+    },
+    "max_y": {
+      "description": "Inclusive maximum absolute Y.",
+      "format": "int32",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "min_y": {
+      "description": "Inclusive minimum absolute Y.",
+      "format": "int32",
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "block"
+  ],
+  "type": "object"
+}

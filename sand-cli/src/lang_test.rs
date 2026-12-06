@@ -1,0 +1,425 @@
+//! Run Sand test entry points on a disposable vanilla server.
+use anyhow::{Context, Result, bail, ensure};
+use sand_lang::Analysis;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+pub(crate) fn run(
+    analysis: &Analysis,
+    jar: Option<PathBuf>,
+    client: Option<PathBuf>,
+    accept_eula: bool,
+    timeout: Duration,
+) -> Result<()> {
+    ensure!(
+        accept_eula,
+        "pass --accept-eula to run the vanilla Minecraft server"
+    );
+    ensure!(
+        client.is_some() || analysis.tests.iter().all(|test| test.players == 0),
+        "tests requesting players need a fixture client executable passed with --client"
+    );
+    let client = client
+        .map(std::fs::canonicalize)
+        .transpose()
+        .context("open fixture client executable")?;
+    let pack = analysis.compile().map_err(|errors| {
+        for error in &errors {
+            eprint!("{}", error.render(&analysis.package));
+        }
+        anyhow::anyhow!("test pack compilation failed")
+    })?;
+    let namespace = &analysis
+        .pack
+        .as_ref()
+        .expect("compiled pack metadata")
+        .namespace;
+    let jar = match jar {
+        Some(jar) => jar.canonicalize().context("open test server JAR")?,
+        None => {
+            sand_build::ensure_server_jar(pack.target.strip_suffix(".0").unwrap_or(&pack.target))?
+        }
+    };
+    let root = tempfile::tempdir()?;
+    let path = root.path().canonicalize()?;
+    let datapack = path.join("world/datapacks").join(namespace);
+    crate::build::publication::publish_pack(&datapack, &pack.resources)?;
+    let mut server = TestServer::start(&path, &jar)?;
+    let mut version = None;
+    server.wait_for(timeout, "server startup", |line| {
+        if let Some((_, release)) = line.split_once("Starting minecraft server version ") {
+            version = Some(release.trim().to_owned());
+        }
+        line.contains("Done (") && line.contains("For help")
+    })?;
+    let found = version.context("could not identify the Minecraft server version")?;
+    let release = sand::version::MinecraftVersion::parse(&found)?;
+    let expected = sand::version::MinecraftVersion::parse(&pack.target)?;
+    ensure!(
+        release.components() == expected.components(),
+        "test server is Minecraft {found}, but the pack targets {}",
+        pack.target
+    );
+
+    // Keep a deterministic origin available for tests that summon entities or
+    // set blocks, even while there are no connected players.
+    server.load_origin(timeout)?;
+
+    let mut failed = 0;
+    for (index, test) in analysis.tests.iter().enumerate() {
+        let mut clients = TestClients::default();
+        if let Some(client) = &client {
+            for player in 1..=test.players {
+                clients.connect(
+                    &mut server,
+                    client,
+                    &path,
+                    &found,
+                    format!("SandTest{}_{player}", index + 1),
+                    timeout,
+                )?;
+            }
+        }
+        if test.ticks.is_some() {
+            server.send("tick freeze")?;
+        }
+        if let Some(setup) = &test.setup {
+            server.send(&format!(
+                "execute in minecraft:overworld positioned 0 80 0 run function {setup}"
+            ))?;
+        }
+        if test.reload {
+            server.reload(timeout)?;
+        }
+        if let Some(ticks) = test.ticks {
+            server.step(ticks, timeout)?;
+        }
+        let pass = format!(" __SAND_TEST_{index}_PASS__");
+        let fail = format!(" __SAND_TEST_{index}_FAIL__");
+        let done = format!("__SAND_TEST_{index}_DONE__");
+        let done_suffix = format!(" {done}");
+        server.send(&format!(
+            "execute in minecraft:overworld positioned 0 80 0 run function {}",
+            test.runner
+        ))?;
+        server.send(&format!("say {done}"))?;
+        let mut passed = false;
+        let mut completed = false;
+        let mut failed_assertion = None;
+        server.wait_for(timeout, &test.name, |line| {
+            if line.ends_with(&pass) || line.ends_with(&fail) {
+                passed = line.ends_with(&pass);
+                completed = true;
+            }
+            if let Some(location) = line
+                .rsplit_once(" __SAND_ASSERT_")
+                .and_then(|(_, suffix)| suffix.strip_suffix("__"))
+            {
+                failed_assertion = location.split_once('_').and_then(|(file, offset)| {
+                    Some((file.parse::<usize>().ok()?, offset.parse::<usize>().ok()?))
+                });
+            }
+            line.ends_with(&done_suffix)
+        })?;
+        clients.disconnect(&mut server, timeout)?;
+        if test.ticks.is_some() {
+            server.send("tick unfreeze")?;
+        }
+        if completed && passed {
+            println!("ok {}", test.name);
+        } else {
+            failed += 1;
+            let assertion = failed_assertion.and_then(|(file, offset)| {
+                let source = analysis.package.files.get(file)?;
+                source.text.get(..offset)?;
+                Some((source, offset))
+            });
+            let (source, offset) =
+                assertion.unwrap_or((&analysis.package.files[test.file.0], test.span.start));
+            let line = source.lines.chars(offset).line + 1;
+            let reason = if assertion.is_some() {
+                "assertion failed"
+            } else if completed {
+                "returned false"
+            } else {
+                "did not finish"
+            };
+            eprintln!(
+                "FAILED {} ({}:{line}, {reason})",
+                test.name,
+                source.path.display()
+            );
+        }
+    }
+    server.stop(timeout)?;
+    println!("{} passed, {failed} failed", analysis.tests.len() - failed);
+    if failed > 0 {
+        bail!("{failed} Sand test(s) failed");
+    }
+    Ok(())
+}
+
+struct TestServer {
+    port: u16,
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<String>,
+    recent: VecDeque<String>,
+}
+
+impl TestServer {
+    fn start(root: &Path, jar: &Path) -> Result<Self> {
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = socket.local_addr()?.port();
+        std::fs::write(root.join("eula.txt"), "eula=true\n")?;
+        std::fs::write(
+            root.join("server.properties"),
+            format!(
+                "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n\
+                 level-type=minecraft:flat\ngenerate-structures=false\nview-distance=2\n\
+                 simulation-distance=2\npause-when-empty-seconds=0\n"
+            ),
+        )?;
+        drop(socket);
+        let stderr = std::fs::File::create(root.join("stderr.log"))?;
+        let mut child = Command::new("java")
+            .args(["-Xmx1G", "-jar"])
+            .arg(jar)
+            .arg("nogui")
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .context("start Java for Sand tests")?;
+        let input = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (tx, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            port,
+            child,
+            input,
+            output,
+            recent: VecDeque::new(),
+        })
+    }
+
+    fn send(&mut self, line: &str) -> Result<()> {
+        writeln!(self.input, "{line}").context("send command to Minecraft test server")?;
+        self.input.flush()?;
+        Ok(())
+    }
+
+    fn wait_for(
+        &mut self,
+        timeout: Duration,
+        phase: &str,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> Result<()> {
+        let deadline = Instant::now() + timeout;
+        while let Ok(line) = self
+            .output
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            if matches(&line) {
+                return Ok(());
+            }
+            if self.recent.len() == 20 {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(line);
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        for line in &self.recent {
+            eprintln!("{line}");
+        }
+        bail!("Minecraft test server did not complete {phase} within {timeout:?}");
+    }
+
+    fn load_origin(&mut self, timeout: Duration) -> Result<()> {
+        self.send("execute in minecraft:overworld run forceload add 0 0")?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let time_left = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !time_left.is_zero(),
+                "Minecraft did not load the test chunk"
+            );
+            self.send(
+                "execute in minecraft:overworld if loaded 0 80 0 run say __SAND_TEST_READY__",
+            )?;
+            self.send("say __SAND_TEST_SETUP_DONE__")?;
+            let mut ready = false;
+            self.wait_for(time_left, "test world setup", |line| {
+                ready |= line.ends_with(" __SAND_TEST_READY__");
+                line.ends_with(" __SAND_TEST_SETUP_DONE__")
+            })?;
+            if ready {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn reload(&mut self, timeout: Duration) -> Result<()> {
+        self.send("reload")?;
+        self.send("say __SAND_TEST_RELOADED__")?;
+        self.wait_for(timeout, "datapack reload start", |line| {
+            line.contains("Reloading!") || line.contains("Reloading resources")
+        })?;
+        let mut error = false;
+        self.wait_for(timeout, "datapack reload completion", |line| {
+            error |= line.contains("Could not load")
+                || line.contains("Failed to load")
+                || line.contains("/ERROR]");
+            line.ends_with(" __SAND_TEST_RELOADED__")
+        })?;
+        ensure!(
+            !error,
+            "Minecraft reported a datapack error during test reload"
+        );
+        Ok(())
+    }
+
+    fn game_time(&mut self, timeout: Duration) -> Result<u64> {
+        self.send("time query gametime")?;
+        let mut time = None;
+        self.wait_for(timeout, "game time query", |line| {
+            time = line
+                .rsplit_once("The game time is ")
+                .and_then(|(_, value)| value.split_whitespace().next()?.parse().ok());
+            time.is_some()
+        })?;
+        time.context("Minecraft did not report its game time")
+    }
+
+    fn step(&mut self, ticks: u32, timeout: Duration) -> Result<()> {
+        if ticks == 0 {
+            return Ok(());
+        }
+        let start = self.game_time(timeout)?;
+        self.send(&format!("tick step {ticks}"))?;
+        let target = start + u64::from(ticks);
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !remaining.is_zero(),
+                "Minecraft did not advance {ticks} test ticks"
+            );
+            let current = self.game_time(remaining)?;
+            ensure!(
+                current <= target,
+                "Minecraft advanced past the requested test tick"
+            );
+            if current == target {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn stop(&mut self, timeout: Duration) -> Result<()> {
+        self.send("stop")?;
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait()? {
+                ensure!(
+                    status.success(),
+                    "Minecraft test server stopped with {status}"
+                );
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        bail!("Minecraft test server did not stop within {timeout:?}");
+    }
+}
+
+#[derive(Default)]
+struct TestClients {
+    children: Vec<(String, Child)>,
+}
+
+impl TestClients {
+    fn connect(
+        &mut self,
+        server: &mut TestServer,
+        client: &Path,
+        root: &Path,
+        version: &str,
+        player: String,
+        timeout: Duration,
+    ) -> Result<()> {
+        let log_path = root.join(format!("{player}.log"));
+        let log = std::fs::File::create(&log_path)?;
+        let child = Command::new(client)
+            .env("SAND_TEST_HOST", Ipv4Addr::LOCALHOST.to_string())
+            .env("SAND_TEST_PORT", server.port.to_string())
+            .env("SAND_TEST_PLAYER", &player)
+            .env("SAND_TEST_MINECRAFT", version)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .with_context(|| format!("launch fixture client for {player}"))?;
+        let joined = format!("{player} joined the game");
+        self.children.push((player, child));
+        server
+            .wait_for(timeout, "fixture player login", |line| {
+                line.ends_with(&joined)
+            })
+            .with_context(|| {
+                let summary = std::fs::read_to_string(&log_path).unwrap_or_default();
+                let tail = summary.lines().rev().take(10).collect::<Vec<_>>();
+                format!(
+                    "fixture client output: {}",
+                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                )
+            })
+    }
+
+    fn disconnect(&mut self, server: &mut TestServer, timeout: Duration) -> Result<()> {
+        for (player, _) in &self.children {
+            server.send(&format!("kick {player}"))?;
+            let left = format!("{player} left the game");
+            server.wait_for(timeout, "fixture player disconnect", |line| {
+                line.ends_with(&left)
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TestClients {
+    fn drop(&mut self) {
+        for (_, child) in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

@@ -10,6 +10,8 @@ use crate::registry::{BiomeId, BlockId, NoiseSettingsId};
 use crate::resource_location::ResourceLocation;
 use crate::{error::Result as SandResult, validation};
 use sand_macros::api;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 // FlatLevelGeneratorSettings validates the sum against DimensionType.Y_SIZE.
@@ -20,7 +22,8 @@ const MAX_FLAT_HEIGHT: u64 = 4064;
 /// bottom of the column upward.
 ///
 /// 🌍 World (datapack).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[api(
     registry = sand_api_contract,
     path = "sand::build::FlatLayer",
@@ -36,6 +39,7 @@ const MAX_FLAT_HEIGHT: u64 = 4064;
 )]
 pub struct FlatLayer {
     /// Block resource location, e.g. `"minecraft:stone"`.
+    #[schemars(with = "String")]
     pub block: BlockId,
     /// Number of blocks this layer occupies (must be `> 0`).
     pub height: u32,
@@ -70,7 +74,8 @@ impl FlatLayer {
 /// blocks. The referenced dimension type determines the usable world height.
 ///
 /// 🌍 World (datapack) — lowers to a `minecraft:flat` chunk generator.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[api(
     registry = sand_api_contract,
     path = "sand::build::FlatGenerator",
@@ -88,6 +93,7 @@ pub struct FlatGenerator {
     /// Bottom-to-top layer stack, validated on dimension export.
     pub layers: Vec<FlatLayer>,
     /// The biome used for every column.
+    #[schemars(with = "String")]
     pub biome_id: BiomeId,
     /// Whether to allow Minecraft's default structure sets.
     pub structures: bool,
@@ -265,10 +271,70 @@ pub struct NoiseGenerator {
     pub source: BiomeSource,
 }
 
+/// A biome and its six-dimensional climate ranges for multi-noise placement.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[api(
+    registry = sand_api_contract,
+    path = "sand::build::ClimateBiome",
+    aliases = ["sand::component::ClimateBiome"],
+    module = "sand::build",
+    summary = "Pairs a biome with the climate ranges it occupies in a multi-noise generator.",
+    context = "Listed in BiomeSource::Climate. Each ordered range is inclusive and lies in -2..=2.",
+    minecraft = "Materializes a biome and its parameter point in a minecraft:multi_noise source.",
+    use_when = ["Placing custom biomes according to sampled terrain climate"],
+    avoid_when = ["Using a single biome or a vanilla climate preset"],
+    example = "use sand::build::ClimateBiome;",
+    fields(biome = "Biome registry identity.", temperature = "Temperature noise range.", humidity = "Humidity noise range.", continentalness = "Continentalness noise range.", erosion = "Erosion noise range.", depth = "Depth noise range.", weirdness = "Weirdness noise range.", offset = "Climate distance cost in 0..=1."),
+)]
+pub struct ClimateBiome {
+    /// Biome selected when this climate entry is closest to the sampled point.
+    #[schemars(with = "String")]
+    pub biome: BiomeId,
+    /// Temperature noise range.
+    pub temperature: [f32; 2],
+    /// Humidity noise range.
+    pub humidity: [f32; 2],
+    /// Continentalness noise range.
+    pub continentalness: [f32; 2],
+    /// Erosion noise range.
+    pub erosion: [f32; 2],
+    /// Depth noise range.
+    pub depth: [f32; 2],
+    /// Weirdness noise range.
+    pub weirdness: [f32; 2],
+    /// Added distance cost in `0..=1`.
+    pub offset: f32,
+}
+
+impl ClimateBiome {
+    fn ranges(&self) -> [(&str, [f32; 2]); 6] {
+        [
+            ("temperature", self.temperature),
+            ("humidity", self.humidity),
+            ("continentalness", self.continentalness),
+            ("erosion", self.erosion),
+            ("depth", self.depth),
+            ("weirdness", self.weirdness),
+        ]
+    }
+
+    fn to_vanilla(&self) -> Value {
+        let mut parameters = self
+            .ranges()
+            .into_iter()
+            .map(|(name, range)| (name.to_owned(), json!(range)))
+            .collect::<serde_json::Map<_, _>>();
+        parameters.insert("offset".to_owned(), json!(self.offset));
+        json!({"biome": self.biome.to_string(), "parameters": parameters})
+    }
+}
+
 /// How a noise generator selects biomes per-column.
 ///
 /// 🌍 World (datapack).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[api(
     registry = sand_api_contract,
     path = "sand::build::BiomeSource",
@@ -279,8 +345,8 @@ pub struct NoiseGenerator {
     minecraft = "Lowers to the noise generator's \"biome_source\" object.",
     use_when = ["Choosing standard multi-noise biome variety or a single fixed biome"],
     avoid_when = ["Choosing the terrain shape itself; use NoiseSettingsRef"],
-    variants(Vanilla = "Vanilla biome placement matching the terrain preset (Overworld, Nether, or End).", Fixed = "Every column uses the same biome.", Checkerboard = "Alternate a nonempty ordered biome list at a scale in 0..=62.", Raw = "Explicit unsupported biome-source object."),
-    variant_fields(Fixed = ["The single biome every column uses."], Checkerboard(biomes = "Nonempty ordered biome list.", scale = "Minecraft checkerboard scale in 0..=62."), Raw = ["Structurally validated biome-source JSON."]),
+    variants(Vanilla = "Vanilla biome placement matching the terrain preset (Overworld, Nether, or End).", Fixed = "Every column uses the same biome.", Checkerboard = "Alternate a nonempty ordered biome list at a scale in 0..=62.", Climate = "Use a list of biome climate ranges.", Raw = "Explicit unsupported biome-source object."),
+    variant_fields(Fixed = ["The single biome every column uses."], Checkerboard(biomes = "Nonempty ordered biome list.", scale = "Minecraft checkerboard scale in 0..=62."), Climate = ["Nonempty ordered biome climate entries."], Raw = ["Structurally validated biome-source JSON."]),
     example = "BiomeSource::Fixed(ResourceLocation::new(\"minecraft\", \"desert\").unwrap().into());"
 )]
 pub enum BiomeSource {
@@ -290,16 +356,20 @@ pub enum BiomeSource {
     Vanilla,
     /// Every column uses the same biome (vanilla's "single biome" preset,
     /// e.g. for a desert-only or ocean-only world).
-    Fixed(BiomeId),
+    Fixed(#[schemars(with = "String")] BiomeId),
     /// Alternate biomes horizontally in declaration order. The list must be
     /// nonempty and scale must be in Minecraft's codec range `0..=62`.
     Checkerboard {
         /// Nonempty ordered biome references.
+        #[schemars(with = "Vec<String>")]
         biomes: Vec<BiomeId>,
         /// Checkerboard scale, in `0..=62` (vanilla's default is 2).
         scale: i32,
     },
-    /// Explicit unsupported biome-source JSON. Only object/type shape is checked.
+    /// Choose the biome whose parameter ranges best match the sampled climate.
+    Climate(Vec<ClimateBiome>),
+    /// Explicit unsupported biome-source JSON for Rust builders.
+    #[serde(skip)]
     Raw(RawJson),
 }
 
@@ -486,6 +556,37 @@ impl Generator {
                         ));
                     }
                 }
+                BiomeSource::Climate(entries) => {
+                    if entries.is_empty() {
+                        return Err(fail(
+                            "generator.biome_source.biomes",
+                            "climate biome list must not be empty",
+                        ));
+                    }
+                    for (index, entry) in entries.iter().enumerate() {
+                        for (name, [min, max]) in entry.ranges() {
+                            if !(-2.0..=2.0).contains(&min)
+                                || !(-2.0..=2.0).contains(&max)
+                                || min > max
+                            {
+                                return Err(fail(
+                                    &format!(
+                                        "generator.biome_source.biomes[{index}].parameters.{name}"
+                                    ),
+                                    "climate ranges must be ordered endpoints in -2..=2",
+                                ));
+                            }
+                        }
+                        if !(0.0..=1.0).contains(&entry.offset) {
+                            return Err(fail(
+                                &format!(
+                                    "generator.biome_source.biomes[{index}].parameters.offset"
+                                ),
+                                "climate offset must be in 0..=1",
+                            ));
+                        }
+                    }
+                }
                 BiomeSource::Raw(raw) => validate_raw_type(
                     location,
                     "generator.biome_source",
@@ -544,11 +645,11 @@ impl Generator {
                 });
                 match &noise.source {
                     BiomeSource::Vanilla => {
-                        obj["biome_source"] = match &noise.settings {
-                            NoiseSettingsRef::Vanilla(VanillaNoiseSettings::Nether) => {
+                        obj["biome_source"] = match settings_id.as_str() {
+                            "minecraft:nether" => {
                                 json!({ "type": "minecraft:multi_noise", "preset": "minecraft:nether" })
                             }
-                            NoiseSettingsRef::Vanilla(VanillaNoiseSettings::End) => {
+                            "minecraft:end" => {
                                 json!({ "type": "minecraft:the_end" })
                             }
                             _ => {
@@ -558,6 +659,12 @@ impl Generator {
                     }
                     BiomeSource::Checkerboard { biomes, scale } => {
                         obj["biome_source"] = json!({"type": "minecraft:checkerboard", "biomes": biomes.iter().map(ToString::to_string).collect::<Vec<_>>(), "scale": scale});
+                    }
+                    BiomeSource::Climate(entries) => {
+                        obj["biome_source"] = json!({
+                            "type": "minecraft:multi_noise",
+                            "biomes": entries.iter().map(ClimateBiome::to_vanilla).collect::<Vec<_>>(),
+                        });
                     }
                     BiomeSource::Raw(raw) => obj["biome_source"] = raw.clone().into_value(),
                     BiomeSource::Fixed(biome) => {

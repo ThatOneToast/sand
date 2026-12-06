@@ -1,0 +1,41 @@
+#![pack(namespace = "archetype_bindings", minecraft = "26.2")]
+entity state Memory { charged: bool = false }
+entity state Other { enabled: bool = false }
+entity state GuardStats { hearts: number = 32, speed: float = 0.125, armed: bool = false, current: float = 12.5 }
+
+archetype Sentinel {
+    entity: Entity::ArmorStand,
+    components: [Memory],
+    bindings: [
+        { entity_tag: "sentinel_bound" },
+        { entity_tag: "sentinel_charged", when: Memory.charged },
+        { native: no_gravity, value: true },
+    ],
+}
+
+archetype Guard {
+    entity: Entity::Zombie,
+    components: [GuardStats],
+    bindings: [
+        { health: GuardStats.current },
+        { attribute: Attribute::MaxHealth, value: GuardStats.hearts },
+        { attribute: Attribute::MovementSpeed, value: GuardStats.speed },
+        { equipment: EquipmentSlot::Head, item: Item::IronHelmet, when: GuardStats.armed },
+        { effect: Effect::Speed, seconds: 5, level: 2, when: GuardStats.armed },
+    ],
+}
+
+pub fn attach() { attach_archetype(Sentinel); }
+pub fn charge() { Memory.charged = true; }
+pub fn discharge() { Memory.charged = false; }
+pub fn release() { release_archetype(Sentinel); }
+pub fn attach_guard() { attach_archetype(Guard); }
+pub fn upgrade_guard() {
+    GuardStats.hearts = 48;
+    GuardStats.speed = 0.25;
+    GuardStats.armed = true;
+    GuardStats.current = 35.25;
+}
+pub fn disarm_guard() { GuardStats.armed = false; }
+pub fn overfill_guard() { GuardStats.current = 100.0; }
+pub fn release_guard() { release_archetype(Guard); }

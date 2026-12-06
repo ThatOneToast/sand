@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A two-argument density-function combinator.\n\n# Context\nA two-argument density-function combinator. This semantic component model describes a datapack resource or gameplay value; JSON serialization and exporter bookkeeping remain implementation details.\n\n# Minecraft behavior\nThe value serializes to the matching version-aware Minecraft datapack JSON schema when the project is exported.\n\n# Use when\n- Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component\n\n# Avoid when\n- Injecting unchecked JSON when the typed schema can represent the resource\n\n# Example\n```rust,ignore\nuse sand::component::DensityFunctionBinaryOp;\n```\nA two-argument density-function combinator.",
+  "oneOf": [
+    {
+      "const": "add",
+      "description": "`minecraft:add`\n`minecraft:add`",
+      "type": "string"
+    },
+    {
+      "const": "mul",
+      "description": "`minecraft:mul`\n`minecraft:mul`",
+      "type": "string"
+    },
+    {
+      "const": "min",
+      "description": "`minecraft:min`\n`minecraft:min`",
+      "type": "string"
+    },
+    {
+      "const": "max",
+      "description": "`minecraft:max`\n`minecraft:max`",
+      "type": "string"
+    }
+  ]
+}

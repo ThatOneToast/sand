@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One contiguous ordered archetype migration.\n\n# Context\nOne contiguous ordered archetype migration. This declaration belongs to Sand's typed entity model. Semantic definitions are public; selector rendering, validation bookkeeping, and compiler lowering remain internal.\n\n# Minecraft behavior\nSand validates this definition and lowers it to entity-scoped selectors, scoreboards, NBT operations, and generated lifecycle functions as required.\n\n# Use when\n- Defining or using typed entity behavior in a Sand datapack\n\n# Avoid when\n- Inspecting generated objectives, functions, or compiler lowering plans\n\n# Example\n```rust,ignore\nuse sand::entity::Migration;\n```\nOne contiguous ordered archetype migration.",
+  "properties": {
+    "action": {
+      "description": "Canonical typed migration function.\nCanonical typed migration function.",
+      "type": "string"
+    },
+    "from": {
+      "description": "Version this step accepts.\nVersion this step accepts.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "to": {
+      "description": "Version written only after the callback completes.\nVersion written only after the callback completes.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "from",
+    "to",
+    "action"
+  ],
+  "type": "object"
+}

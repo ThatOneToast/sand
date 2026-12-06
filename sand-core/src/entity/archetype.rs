@@ -19,7 +19,7 @@ pub mod concrete;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
-use sand_components::ResourceLocation;
+use sand_components::{AttributeType, ResourceLocation};
 
 use crate::component::ComponentRecord;
 #[cfg(test)]
@@ -33,8 +33,8 @@ use crate::entity::kind::{KnownEntityKind, MutableLivingEntityKind, SafeEntityDa
 use crate::entity::property::{
     AttributeBinding, AttributeModifierBinding, CurrentHealthSync, EffectBinding, EntityName,
     EntityNbtBinding, EntityNbtValue, EntityTextSegment, EquipmentBinding, HealthBinding,
-    HealthResizePolicy, NativePropertyKey, NumericPropertySource, OwnershipPolicy, RefreshPolicy,
-    TagBinding, TeamBinding, validate_native_ownership,
+    HealthResizePolicy, NativeAttributeKey, NativePropertyKey, NumericPropertySource,
+    OwnershipPolicy, RefreshPolicy, TagBinding, TeamBinding, validate_native_ownership,
 };
 use crate::entity::state::{
     EntityFlag, EntityStateField, NumericStateField, StateComposition, StateFieldReference,
@@ -388,13 +388,17 @@ pub enum ReconcilePolicy {
     fields(action = "Canonical typed migration function.", from = "Version this step accepts.", to = "Version written only after the callback completes."),
 )]
 /// One contiguous ordered archetype migration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
 pub struct Migration {
     /// Version this step accepts.
     pub from: u32,
     /// Version written only after the callback completes.
     pub to: u32,
     /// Canonical typed migration function.
+    #[schemars(with = "String")]
     pub action: FunctionId,
 }
 
@@ -713,8 +717,10 @@ where
                 identities,
                 schemas: lifecycle.schemas,
                 auto_tick_objectives: lifecycle.auto_tick_objectives,
-                attach: lifecycle.attach,
-                detach: lifecycle.detach,
+                lifecycle: ComponentLifecycle::Static {
+                    attach: lifecycle.attach,
+                    detach: lifecycle.detach,
+                },
             };
             if self.components.iter().any(|component| {
                 component.identities == candidate.identities
@@ -840,8 +846,10 @@ where
     #[must_use]
     pub fn tag_when(mut self, flag: EntityFlag, binding: TagBinding) -> Self {
         let binding = binding.refresh(RefreshPolicy::WhenSourceChanges);
-        self.properties
-            .push(ArchetypeProperty::ConditionalTag { flag, binding });
+        self.properties.push(ArchetypeProperty::ConditionalTag {
+            flag: ArchetypeFlagCondition::State(flag),
+            binding,
+        });
         self
     }
 
@@ -1133,8 +1141,10 @@ where
     )]
     #[must_use]
     pub fn effect_when(mut self, flag: EntityFlag, binding: EffectBinding) -> Self {
-        self.properties
-            .push(ArchetypeProperty::ConditionalEffect { flag, binding });
+        self.properties.push(ArchetypeProperty::ConditionalEffect {
+            flag: ArchetypeFlagCondition::State(flag),
+            binding,
+        });
         self
     }
 
@@ -1182,7 +1192,7 @@ where
         let binding = binding.refresh(RefreshPolicy::WhenSourceChanges);
         self.properties
             .push(ArchetypeProperty::ConditionalEquipment {
-                flag,
+                flag: ArchetypeFlagCondition::State(flag),
                 binding: Box::new(binding),
             });
         self
@@ -1197,6 +1207,16 @@ pub enum ArchetypeProperty {
     Health(HealthBinding),
     /// Attribute base binding.
     Attribute(AttributeBinding),
+    /// Base attribute driven by a validated portable State objective.
+    #[doc(hidden)]
+    PortableAttribute {
+        attribute: AttributeType,
+        objective: String,
+        scale: f64,
+    },
+    /// Current native health set on changes to a portable State objective.
+    #[doc(hidden)]
+    PortableCurrentHealth { objective: String, scale: f64 },
     /// Idempotent named attribute modifier.
     AttributeModifier(AttributeModifierBinding),
     /// Unconditional status effect.
@@ -1204,7 +1224,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven add/remove effect transition.
     ConditionalEffect {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeFlagCondition,
         /// Effect declaration.
         binding: EffectBinding,
     },
@@ -1213,7 +1233,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven equipment tier.
     ConditionalEquipment {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeFlagCondition,
         /// Owned slot and enabled stack.
         binding: Box<EquipmentBinding>,
     },
@@ -1224,7 +1244,7 @@ pub enum ArchetypeProperty {
     /// Flag-driven tag membership.
     ConditionalTag {
         /// Source flag.
-        flag: EntityFlag,
+        flag: ArchetypeFlagCondition,
         /// Owned tag.
         binding: TagBinding,
     },
@@ -1239,6 +1259,34 @@ pub enum ArchetypeProperty {
     },
     /// Stable typed NBT property.
     Nbt(EntityNbtBinding),
+}
+
+/// A resolved State flag used by a conditional native archetype property.
+#[derive(Debug, Clone)]
+pub enum ArchetypeFlagCondition {
+    /// A flag defined by a statically declared State component.
+    State(EntityFlag),
+    /// The validated objective of a portable entity State flag.
+    Portable(String),
+}
+
+impl ArchetypeFlagCondition {
+    fn resolve(
+        &self,
+        definition: &ArchetypeDefinition,
+        fields: &ArchetypeFields,
+        label: String,
+        sources: &mut Vec<String>,
+    ) -> Result<String, EntityDiagnostic> {
+        match self {
+            Self::State(flag) => {
+                fields.resolve_reference(definition, label, &flag.field_reference())?;
+                sources.push(flag.dirty_objective());
+                Ok(flag.objective())
+            }
+            Self::Portable(objective) => Ok(objective.clone()),
+        }
+    }
 }
 
 fn is_living<K: KnownEntityKind>() -> bool {
@@ -1286,6 +1334,46 @@ pub struct ArchetypeDefinition {
     pub components: Vec<ArchetypeComponent>,
 }
 
+impl ArchetypeDefinition {
+    pub(crate) fn portable(
+        source: &crate::compiler::program::EntityArchetypeDefinition,
+        initialize: Option<FunctionId>,
+        cleanup: Option<FunctionId>,
+        components: Vec<ArchetypeComponent>,
+        properties: Vec<ArchetypeProperty>,
+    ) -> Self {
+        let zombie = source.entity.to_string() == "minecraft:zombie";
+        Self {
+            id: source.id.clone(),
+            version: source.version,
+            entity_type: source.entity.clone(),
+            kind_label: "entity",
+            living: zombie,
+            mutable_living: zombie,
+            adoption: source
+                .adopt_every
+                .map(|ticks| Adoption::natural().every(Ticks::new(ticks))),
+            reconcile: source.reconcile_every.map_or_else(
+                || {
+                    if source.version > 1 {
+                        ReconcilePolicy::WhenSchemaChanges
+                    } else {
+                        ReconcilePolicy::InitializeOnly
+                    }
+                },
+                |ticks| ReconcilePolicy::Every(Ticks::new(ticks)),
+            ),
+            initialize,
+            cleanup,
+            migrations: source.migrations.clone(),
+            derivations: Vec::new(),
+            transitions: Vec::new(),
+            properties,
+            components,
+        }
+    }
+}
+
 /// Type-erased canonical component composition retained by an archetype.
 #[doc(hidden)]
 #[derive(Debug, Clone)]
@@ -1293,16 +1381,79 @@ pub struct ArchetypeComponent {
     identities: Vec<(String, u32)>,
     schemas: Vec<StateSchema>,
     auto_tick_objectives: Vec<String>,
-    attach: fn(&'static str) -> Vec<String>,
-    detach: fn(&'static str) -> Vec<String>,
+    lifecycle: ComponentLifecycle,
+}
+
+type LifecycleHook = fn(&'static str) -> Vec<String>;
+
+#[derive(Debug, Clone)]
+enum ComponentLifecycle {
+    Static {
+        attach: LifecycleHook,
+        detach: LifecycleHook,
+    },
+    Owned {
+        attach: Vec<String>,
+        detach: Vec<String>,
+    },
+}
+
+impl ComponentLifecycle {
+    fn commands(&self, attaching: bool) -> Vec<String> {
+        match (self, attaching) {
+            (Self::Static { attach, .. }, true) => attach("@s"),
+            (Self::Static { detach, .. }, false) => detach("@s"),
+            (Self::Owned { attach, .. }, true) => attach.clone(),
+            (Self::Owned { detach, .. }, false) => detach.clone(),
+        }
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Static {
+                    attach: aa,
+                    detach: ad,
+                },
+                Self::Static {
+                    attach: ba,
+                    detach: bd,
+                },
+            ) => std::ptr::fn_addr_eq(*aa, *ba) && std::ptr::fn_addr_eq(*ad, *bd),
+            (
+                Self::Owned {
+                    attach: aa,
+                    detach: ad,
+                },
+                Self::Owned {
+                    attach: ba,
+                    detach: bd,
+                },
+            ) => aa == ba && ad == bd,
+            _ => false,
+        }
+    }
 }
 
 impl ArchetypeComponent {
+    pub(crate) fn owned(
+        presence: String,
+        revision: u32,
+        attach: Vec<String>,
+        detach: Vec<String>,
+    ) -> Self {
+        Self {
+            identities: vec![(presence, revision)],
+            schemas: Vec::new(),
+            auto_tick_objectives: Vec::new(),
+            lifecycle: ComponentLifecycle::Owned { attach, detach },
+        }
+    }
+
     fn has_same_metadata(&self, other: &Self) -> bool {
         self.schemas == other.schemas
             && self.auto_tick_objectives == other.auto_tick_objectives
-            && std::ptr::fn_addr_eq(self.attach, other.attach)
-            && std::ptr::fn_addr_eq(self.detach, other.detach)
+            && self.lifecycle.same_as(&other.lifecycle)
     }
 }
 
@@ -1950,9 +2101,16 @@ inventory::collect!(EntityArchetypeDescriptor);
 pub(crate) fn compile_registered(
     profile: &crate::version::VersionProfile,
 ) -> Result<Vec<CompiledArchetype>, EntityDiagnostic> {
-    let mut definitions = inventory::iter::<EntityArchetypeDescriptor>()
+    let definitions = inventory::iter::<EntityArchetypeDescriptor>()
         .map(|descriptor| (descriptor.make)())
         .collect::<Result<Vec<_>, _>>()?;
+    compile_definitions(profile, definitions)
+}
+
+pub(crate) fn compile_definitions(
+    profile: &crate::version::VersionProfile,
+    mut definitions: Vec<ArchetypeDefinition>,
+) -> Result<Vec<CompiledArchetype>, EntityDiagnostic> {
     definitions.sort_by_key(|definition| definition.id.to_string());
     let mut ids = BTreeSet::new();
     for definition in &definitions {
@@ -2352,6 +2510,14 @@ fn compile_definition_with_claims(
     let root = generated_root(&id);
     let marker = initialized_tag(&id);
     let external_marker = external_tag(&id);
+    let lifecycle_marker = (definition.initialize.is_some() || definition.cleanup.is_some())
+        .then(|| format!("{marker}.lifecycle"));
+    let lifecycle_guard = lifecycle_marker.as_ref().map_or_else(Vec::new, |tag| {
+        vec![
+            format!("execute if entity @s[tag={tag}] run return 0"),
+            format!("tag @s add {tag}"),
+        ]
+    });
     let version_objective =
         sand_commands::ObjectiveName::logical(format!("{id}.archetype_version"))
             .as_str()
@@ -2395,7 +2561,7 @@ fn compile_definition_with_claims(
 
     let mut component_attach = Vec::new();
     for component in &definition.components {
-        component_attach.extend((component.attach)("@s"));
+        component_attach.extend(component.lifecycle.commands(true));
     }
     dedup_commands(&mut component_attach);
     // Only elide attachment when its entire body consists of canonical score
@@ -2425,10 +2591,11 @@ fn compile_definition_with_claims(
         &provision_path,
         component_attach,
     ));
-    let mut initialize_commands = vec![format!(
+    let mut initialize_commands = lifecycle_guard.clone();
+    initialize_commands.push(format!(
         "function {}:{provision_path}",
         definition.id.namespace()
-    )];
+    ));
     let repair_objective = sand_commands::ObjectiveName::logical(format!("{id}.component_repair"))
         .as_str()
         .to_string();
@@ -2550,6 +2717,9 @@ fn compile_definition_with_claims(
         definition.version
     ));
     initialize_commands.push(format!("tag @s add {marker}"));
+    if let Some(tag) = &lifecycle_marker {
+        initialize_commands.push(format!("tag @s remove {tag}"));
+    }
     let initialize_path = format!("{root}/initialize");
     functions.insert(initialize_path.clone());
     records.push(ComponentRecord::function(
@@ -2734,7 +2904,7 @@ fn compile_definition_with_claims(
 
     let cleanup_path = format!("{root}/cleanup");
     functions.insert(cleanup_path.clone());
-    let mut cleanup_commands = Vec::new();
+    let mut cleanup_commands = lifecycle_guard;
     if let Some(callback) = &definition.cleanup {
         cleanup_commands.push(format!("function {callback}"));
     }
@@ -2750,7 +2920,9 @@ fn compile_definition_with_claims(
         retaining_markers.sort();
         retaining_markers.dedup();
         component_cleanup.extend(
-            (component.detach)("@s")
+            component
+                .lifecycle
+                .commands(false)
                 .into_iter()
                 .map(|command| guard_component_cleanup(&command, &retaining_markers)),
         );
@@ -2758,7 +2930,7 @@ fn compile_definition_with_claims(
     dedup_commands(&mut component_cleanup);
     cleanup_commands.extend(component_cleanup);
     for property in &definition.properties {
-        cleanup_commands.extend(property_cleanup_commands(property));
+        cleanup_commands.extend(property_cleanup_commands(definition, property));
     }
     let mut component_objectives = fields
         .values()
@@ -2810,6 +2982,9 @@ fn compile_definition_with_claims(
     dedup_commands(&mut cleanup_commands);
     cleanup_commands.push(format!("tag @s remove {marker}"));
     cleanup_commands.push(format!("tag @s remove {external_marker}"));
+    if let Some(tag) = &lifecycle_marker {
+        cleanup_commands.push(format!("tag @s remove {tag}"));
+    }
     records.push(ComponentRecord::function(
         definition.id.namespace(),
         &cleanup_path,
@@ -3065,7 +3240,10 @@ fn compile_definition_with_claims(
         report: EntityRuntimeReport {
             archetype: id,
             objectives: objectives.into_iter().collect(),
-            tags: vec![marker, external_marker],
+            tags: [Some(marker), lifecycle_marker, Some(external_marker)]
+                .into_iter()
+                .flatten()
+                .collect(),
             functions: functions.into_iter().collect(),
             outer_scans_per_cycle: usize::from(definition.adoption.is_some())
                 + usize::from(needs_reconcile_scan),
@@ -3634,6 +3812,41 @@ fn compile_property(
                 binding.refresh_policy().clone(),
             )
         }
+        ArchetypeProperty::PortableAttribute {
+            attribute,
+            objective,
+            scale,
+        } => {
+            let lowered =
+                lower_scored_attribute(definition, attribute, objective, *scale, index, root);
+            functions.extend(lowered.functions);
+            records.extend(lowered.records);
+            (
+                lowered.commands,
+                OwnershipPolicy::Exact,
+                RefreshPolicy::Every(Ticks::new(1)),
+            )
+        }
+        ArchetypeProperty::PortableCurrentHealth { objective, scale } => {
+            let (previous, clamped) = portable_health_objectives(definition);
+            objectives.extend([previous.clone(), clamped.clone()]);
+            (
+                vec![
+                    format!("execute if score @s {previous} = @s {objective} run return 0"),
+                    format!("scoreboard players operation @s {previous} = @s {objective}"),
+                    format!(
+                        "execute store result score @s {clamped} run attribute @s minecraft:max_health get {scale}"
+                    ),
+                    format!("scoreboard players operation @s {clamped} < @s {objective}"),
+                    format!(
+                        "execute if score @s {clamped} matches ..-1 run scoreboard players set @s {clamped} 0"
+                    ),
+                    store_current_health(&clamped, *scale),
+                ],
+                OwnershipPolicy::Exact,
+                RefreshPolicy::Every(Ticks::new(1)),
+            )
+        }
         ArchetypeProperty::AttributeModifier(binding) => {
             binding.validate(&id)?;
             if let NumericPropertySource::StateScore {
@@ -3673,24 +3886,24 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalEffect { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
+            let objective = flag.resolve(
                 definition,
+                fields,
                 format!("property[{index}] conditional effect"),
-                &flag.field_reference(),
+                &mut sources,
             )?;
-            sources.push(flag.dirty_objective());
             let seconds = binding.duration().get().div_ceil(20);
             (
                 vec![
                     format!(
                         "execute if score @s {} matches 1 run effect give @s {} {seconds} {} true",
-                        flag.objective(),
+                        objective,
                         binding.effect(),
                         binding.amplifier_value()
                     ),
                     format!(
                         "execute unless score @s {} matches 1 run effect clear @s {}",
-                        flag.objective(),
+                        objective,
                         binding.effect()
                     ),
                 ],
@@ -3728,10 +3941,11 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalEquipment { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
+            let objective = flag.resolve(
                 definition,
+                fields,
                 format!("property[{index}] conditional equipment"),
-                &flag.field_reference(),
+                &mut sources,
             )?;
             binding
                 .stack()
@@ -3741,19 +3955,18 @@ fn compile_property(
                     extension: binding.property_key().to_string(),
                     detail: error.to_string(),
                 })?;
-            sources.push(flag.dirty_objective());
             let slot = equipment_slot(binding.slot());
             (
                 vec![
                     format!(
                         "execute if score @s {} matches 1 run item replace entity @s {slot} with {} {}",
-                        flag.objective(),
+                        objective,
                         binding.stack(),
                         binding.stack().count_value()
                     ),
                     format!(
                         "execute unless score @s {} matches 1 run item replace entity @s {slot} with minecraft:air",
-                        flag.objective()
+                        objective
                     ),
                 ],
                 binding.ownership_policy(),
@@ -3808,22 +4021,20 @@ fn compile_property(
         }
         ArchetypeProperty::ConditionalTag { flag, binding } => {
             binding.validate(&id)?;
-            fields.resolve_reference(
+            let objective = flag.resolve(
                 definition,
+                fields,
                 format!("property[{index}] conditional tag"),
-                &flag.field_reference(),
+                &mut sources,
             )?;
-            sources.push(flag.dirty_objective());
             (
                 vec![
                     format!(
-                        "execute if score @s {} matches 1 run tag @s add {}",
-                        flag.objective(),
+                        "execute if score @s {objective} matches 1 run tag @s add {}",
                         binding.tag().as_str()
                     ),
                     format!(
-                        "execute unless score @s {} matches 1 run tag @s remove {}",
-                        flag.objective(),
+                        "execute unless score @s {objective} matches 1 run tag @s remove {}",
                         binding.tag().as_str()
                     ),
                 ],
@@ -3964,38 +4175,54 @@ fn lower_attribute(
         }),
         NumericPropertySource::StateScore {
             objective, scale, ..
-        } => {
-            let helper = format!("{root}/property/{index}/macro");
-            let storage = format!("{}:__sand_entity", definition.id.namespace());
-            let args = format!(
-                "args.p{:012x}.{index}",
-                stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
-            );
-            Ok(NativeLowering {
-                commands: vec![
-                    format!(
-                        "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
-                        1.0 / f64::from(*scale)
-                    ),
-                    format!(
-                        "function {}:{helper} with storage {storage} {args}",
-                        definition.id.namespace()
-                    ),
-                    format!("data remove storage {storage} {args}"),
-                    format!("data remove storage {storage} args"),
-                ],
-                records: vec![ComponentRecord::function(
-                    definition.id.namespace(),
-                    &helper,
-                    vec![format!(
-                        "$attribute @s {} base set $(value)",
-                        binding.attribute().as_str()
-                    )],
-                )],
-                functions: vec![helper],
-                objectives: Vec::new(),
-            })
-        }
+        } => Ok(lower_scored_attribute(
+            definition,
+            binding.attribute(),
+            objective,
+            f64::from(*scale),
+            index,
+            root,
+        )),
+    }
+}
+
+fn lower_scored_attribute(
+    definition: &ArchetypeDefinition,
+    attribute: &AttributeType,
+    objective: &str,
+    scale: f64,
+    index: usize,
+    root: &str,
+) -> NativeLowering {
+    let helper = format!("{root}/property/{index}/macro");
+    let storage = format!("{}:__sand_entity", definition.id.namespace());
+    let args = format!(
+        "args.p{:012x}.{index}",
+        stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
+    );
+    NativeLowering {
+        commands: vec![
+            format!(
+                "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
+                1.0 / scale
+            ),
+            format!(
+                "function {}:{helper} with storage {storage} {args}",
+                definition.id.namespace()
+            ),
+            format!("data remove storage {storage} {args}"),
+            format!("data remove storage {storage} args"),
+        ],
+        records: vec![ComponentRecord::function(
+            definition.id.namespace(),
+            &helper,
+            vec![format!(
+                "$attribute @s {} base set $(value)",
+                attribute.as_str()
+            )],
+        )],
+        functions: vec![helper],
+        objectives: Vec::new(),
     }
 }
 
@@ -4064,6 +4291,25 @@ fn lower_attribute_modifier(
             })
         }
     }
+}
+
+fn portable_health_objectives(definition: &ArchetypeDefinition) -> (String, String) {
+    let objective = |purpose| {
+        sand_commands::ObjectiveName::logical(format!(
+            "{}.portable_health.{purpose}",
+            definition.id
+        ))
+        .as_str()
+        .to_owned()
+    };
+    (objective("previous"), objective("clamped"))
+}
+
+fn store_current_health(objective: &str, scale: f64) -> String {
+    format!(
+        "execute store result entity @s Health float {} run scoreboard players get @s {objective}",
+        1.0 / scale
+    )
 }
 
 fn lower_health(
@@ -4216,9 +4462,7 @@ fn lower_health(
             ));
         }
     }
-    commands.push(format!(
-        "execute store result entity @s Health float 1 run scoreboard players get @s {new_current}"
-    ));
+    commands.push(store_current_health(&new_current, 1.0));
     Ok(NativeLowering {
         commands,
         records: vec![ComponentRecord::function(
@@ -4312,7 +4556,10 @@ fn render_nbt_value(value: &EntityNbtValue) -> String {
     }
 }
 
-fn property_cleanup_commands(property: &ArchetypeProperty) -> Vec<String> {
+fn property_cleanup_commands(
+    definition: &ArchetypeDefinition,
+    property: &ArchetypeProperty,
+) -> Vec<String> {
     let owned = |policy: OwnershipPolicy| {
         matches!(
             policy,
@@ -4320,6 +4567,13 @@ fn property_cleanup_commands(property: &ArchetypeProperty) -> Vec<String> {
         )
     };
     match property {
+        ArchetypeProperty::PortableCurrentHealth { .. } => {
+            let (previous, clamped) = portable_health_objectives(definition);
+            vec![
+                format!("scoreboard players reset @s {previous}"),
+                format!("scoreboard players reset @s {clamped}"),
+            ]
+        }
         ArchetypeProperty::Health(_) | ArchetypeProperty::Attribute(_) => Vec::new(),
         ArchetypeProperty::AttributeModifier(binding) if owned(binding.ownership_policy()) => {
             vec![format!(
@@ -4411,9 +4665,16 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
                 ArchetypeProperty::Health(binding) => {
                     (NativePropertyKey::Health, binding.ownership_policy())
                 }
+                ArchetypeProperty::PortableCurrentHealth { .. } => {
+                    (NativePropertyKey::Health, OwnershipPolicy::Exact)
+                }
                 ArchetypeProperty::Attribute(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
+                ArchetypeProperty::PortableAttribute { attribute, .. } => (
+                    NativePropertyKey::Attribute(NativeAttributeKey::new(attribute.clone())),
+                    OwnershipPolicy::Exact,
+                ),
                 ArchetypeProperty::AttributeModifier(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
@@ -4455,6 +4716,8 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
             property,
             ArchetypeProperty::Health(_)
                 | ArchetypeProperty::Attribute(_)
+                | ArchetypeProperty::PortableAttribute { .. }
+                | ArchetypeProperty::PortableCurrentHealth { .. }
                 | ArchetypeProperty::AttributeModifier(_)
                 | ArchetypeProperty::Effect(_)
                 | ArchetypeProperty::ConditionalEffect { .. }
@@ -5090,7 +5353,11 @@ mod tests {
         )
         .components::<MobState>()
         .definition();
-        definition.components[0].attach = |_| {
+        let ComponentLifecycle::Static { attach, .. } = &mut definition.components[0].lifecycle
+        else {
+            unreachable!("Rust State has a static lifecycle");
+        };
+        *attach = |_| {
             vec![
             "execute unless data storage rpg:state payload run data modify storage rpg:state payload set value {}".into(),
         ]

@@ -121,7 +121,7 @@ fn prepare_attack() {
     raw!("tp @a 0.5 80 0.5 -90 0");
     raw!("item replace entity @a weapon.mainhand with minecraft:diamond_sword");
     raw!("kill @e[tag=authored_target]");
-    raw!("summon minecraft:zombie 2 80 0.5 {UUID:[I;0,0,0,1],Tags:[\"authored_target\"],NoAI:1b,Silent:1b,PersistenceRequired:1b}");
+    raw!("summon minecraft:zombie 2 80 0.5 {UUID:[I;0,0,0,1],Tags:[authored_target],NoAI:1b,Silent:1b,PersistenceRequired:1b}");
     Scores.count = 0;
 }
 

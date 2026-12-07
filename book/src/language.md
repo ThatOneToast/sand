@@ -505,6 +505,7 @@ The runner disconnects the clients before the next test.
 
 Use `ticks = 20` to freeze the game clock during setup, advance it by exactly
 20 ticks after setup and any reload, and assert against the resulting state.
+After a frozen reload, load handlers run on the first stepped tick.
 Tests can send native player input during that interval. For example,
 `input = [move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5)]`
 sends a movement packet after two elapsed ticks. Use

@@ -465,19 +465,18 @@ impl Session {
                                 .iter()
                                 .find_map(|field| field.strip_prefix("frame:").map(str::trim))
                             && let Some((fields, _)) = snbt_entries(value, '{', '}')
+                            && let Some((key, serial)) = frame.invocation(&fields)
                         {
-                            if let Some((key, serial)) = frame.invocation(&fields) {
-                                let release = format!(
-                                    "data modify storage {storage}[{{frame:{{{key}:{serial}}}}}].frame.{key} set value 0"
-                                );
-                                snapshots.push(Invocation {
-                                    id: serial + 1,
-                                    site: id,
-                                    callers: frame.callers.clone(),
-                                    variables: frame.variables(&fields),
-                                    release,
-                                });
-                            }
+                            let release = format!(
+                                "data modify storage {storage}[{{frame:{{{key}:{serial}}}}}].frame.{key} set value 0"
+                            );
+                            snapshots.push(Invocation {
+                                id: serial + 1,
+                                site: id,
+                                callers: frame.callers.clone(),
+                                variables: frame.variables(&fields),
+                                release,
+                            });
                         }
                     }
                 }

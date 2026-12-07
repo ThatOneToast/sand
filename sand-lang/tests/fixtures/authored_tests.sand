@@ -122,9 +122,14 @@ fn prepare_attack() {
 #[on(deal_damage)]
 fn record_hit() { Scores.count += 1; }
 
-#[test(players = 1, setup = prepare_attack, ticks = 10, input = [
-    attack(at = 6, player = 1, target = "00000000-0000-0000-0000-000000000001"),
+#[test(players = 1, setup = prepare_attack, ticks = 44, input = [
+    attack(at = 40, player = 1, target = "00000000-0000-0000-0000-000000000001"),
 ])]
 fn sends_melee_input() -> bool {
     return Scores.count == 1;
+}
+
+#[test(setup = setup_reload, reload = true, ticks = 1)]
+fn reload_hook_runs_during_the_first_stepped_tick() -> bool {
+    return Scores.count == 72 && Scores.loads == 1;
 }

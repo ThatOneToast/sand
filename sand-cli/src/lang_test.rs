@@ -28,7 +28,7 @@ pub(crate) fn run(
         .map(std::fs::canonicalize)
         .transpose()
         .context("open fixture client executable")?;
-    let pack = analysis.compile().map_err(|errors| {
+    let mut pack = analysis.compile().map_err(|errors| {
         for error in &errors {
             eprint!("{}", error.render(&analysis.package));
         }
@@ -48,6 +48,7 @@ pub(crate) fn run(
     let root = tempfile::tempdir()?;
     let path = root.path().canonicalize()?;
     let datapack = path.join("world/datapacks").join(namespace);
+    let probes = ReloadProbes::install(namespace, &datapack, &mut pack.resources)?;
     crate::build::publication::publish_pack(&datapack, &pack.resources)?;
     let mut server = TestServer::start(&path, &jar)?;
     let mut version = None;
@@ -106,7 +107,7 @@ pub(crate) fn run(
             ))?;
         }
         if test.reload {
-            server.reload(timeout)?;
+            server.reload(&probes, index + 1, test.ticks.is_some(), timeout)?;
         }
         if let Some(ticks) = test.ticks {
             let mut elapsed = 0;
@@ -188,6 +189,58 @@ struct TestServer {
     input: ChildStdin,
     output: Receiver<String>,
     recent: VecDeque<String>,
+}
+
+struct ReloadProbes {
+    query_id: String,
+    query_path: PathBuf,
+    load_path: PathBuf,
+}
+
+impl ReloadProbes {
+    fn install(
+        namespace: &str,
+        pack: &Path,
+        resources: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self> {
+        let query = format!("data/{namespace}/function/sand.lang_test/reload_query.mcfunction");
+        let load = format!("data/{namespace}/function/sand.lang_test/reload_load.mcfunction");
+        let tag = resources
+            .entry("data/minecraft/tags/function/load.json".into())
+            .or_insert_with(|| br#"{"values":[]}"#.to_vec());
+        let mut value: serde_json::Value = serde_json::from_slice(tag)?;
+        value["values"]
+            .as_array_mut()
+            .context("invalid emitted load tag")?
+            .push(serde_json::json!(format!(
+                "{namespace}:sand.lang_test/reload_load"
+            )));
+        *tag = serde_json::to_vec(&value)?;
+        resources.insert(query.clone(), probe_command("resource", 0).into_bytes());
+        resources.insert(load.clone(), probe_command("load", 0).into_bytes());
+        Ok(Self {
+            query_id: format!("{namespace}:sand.lang_test/reload_query"),
+            query_path: pack.join(query),
+            load_path: pack.join(load),
+        })
+    }
+
+    fn update(&self, generation: usize) -> Result<()> {
+        for (path, kind) in [(&self.query_path, "resource"), (&self.load_path, "load")] {
+            let temporary = path.with_extension("tmp");
+            std::fs::write(&temporary, probe_command(kind, generation))?;
+            std::fs::rename(&temporary, path)?;
+        }
+        Ok(())
+    }
+}
+
+fn probe_token(kind: &str, generation: usize) -> String {
+    format!("__SAND_TEST_RELOAD_{kind}_{generation}__")
+}
+
+fn probe_command(kind: &str, generation: usize) -> String {
+    format!("say {}\n", probe_token(kind, generation))
 }
 
 impl TestServer {
@@ -297,19 +350,55 @@ impl TestServer {
         }
     }
 
-    fn reload(&mut self, timeout: Duration) -> Result<()> {
+    fn reload(
+        &mut self,
+        probes: &ReloadProbes,
+        generation: usize,
+        frozen: bool,
+        timeout: Duration,
+    ) -> Result<()> {
+        probes.update(generation)?;
         self.send("reload")?;
-        self.send("say __SAND_TEST_RELOADED__")?;
         self.wait_for(timeout, "datapack reload start", |line| {
             line.contains("Reloading!") || line.contains("Reloading resources")
         })?;
         let mut error = false;
-        self.wait_for(timeout, "datapack reload completion", |line| {
+        let mut observe = |line: &str| {
             error |= line.contains("Could not load")
                 || line.contains("Failed to load")
                 || line.contains("/ERROR]");
-            line.ends_with(" __SAND_TEST_RELOADED__")
-        })?;
+        };
+        if frozen {
+            // The resource manager can reload while frozen. The load tag
+            // runs on the first subsequently stepped game tick.
+            let expected = format!(" {}", probe_token("resource", generation));
+            let deadline = Instant::now() + timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                ensure!(
+                    !remaining.is_zero(),
+                    "Minecraft did not install the reloaded test resources"
+                );
+                self.send(&format!("function {}", probes.query_id))?;
+                self.send("say __SAND_TEST_RELOAD_QUERY_DONE__")?;
+                let mut active = false;
+                self.wait_for(remaining, "datapack reload resource query", |line| {
+                    observe(line);
+                    active |= line.ends_with(&expected);
+                    line.ends_with(" __SAND_TEST_RELOAD_QUERY_DONE__")
+                })?;
+                if active {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        } else {
+            let expected = format!(" {}", probe_token("load", generation));
+            self.wait_for(timeout, "datapack load hook", |line| {
+                observe(line);
+                line.ends_with(&expected)
+            })?;
+        }
         ensure!(
             !error,
             "Minecraft reported a datapack error during test reload"
@@ -456,7 +545,7 @@ impl TestClients {
             .as_ref()
             .context("missing input fixture control directory")?;
         let timeout = timeout.min(Duration::from_secs(25));
-        let read_status = |ready: &dyn Fn(&serde_json::Value) -> bool| -> Result<()> {
+        let read_status = |phase: &str, ready: &dyn Fn(&serde_json::Value) -> bool| -> Result<()> {
             let deadline = Instant::now() + timeout;
             loop {
                 match std::fs::read(control.join("status.json")) {
@@ -474,13 +563,13 @@ impl TestClients {
                 }
                 ensure!(
                     Instant::now() < deadline,
-                    "{} did not acknowledge fixture input",
-                    client.name
+                    "{} timed out waiting for {phase}",
+                    client.name,
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        read_status(&|status| {
+        read_status("fixture readiness and target tracking", &|status| {
             status["ready"] == true
                 && match &input.action {
                     TestInputAction::Move(_) => true,
@@ -502,7 +591,9 @@ impl TestClients {
         let temporary = control.join("command.tmp");
         std::fs::write(&temporary, serde_json::to_vec(&action)?)?;
         std::fs::rename(temporary, control.join("command.json"))?;
-        read_status(&|status| status["sent_id"] == client.sent)?;
+        read_status("fixture packet transmission", &|status| {
+            status["sent_id"] == client.sent
+        })?;
         Ok(())
     }
 

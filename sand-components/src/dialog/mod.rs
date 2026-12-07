@@ -1721,11 +1721,12 @@ mod tests {
     #[test]
     fn pause_and_external_title() {
         let d = Dialog::notice(dialog_id("ex:test"))
+            .title("Public title")
             .pause(true)
             .external_title(true);
         let json = d.to_json();
         assert!(json["pause"].as_bool().unwrap());
-        assert!(json["external_title"].as_bool().unwrap());
+        assert_eq!(json["external_title"], json!({"text": "Public title"}));
     }
 
     #[test]

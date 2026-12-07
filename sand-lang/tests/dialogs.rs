@@ -18,7 +18,7 @@ dialog Confirm {
 }
 dialog Index {
     title: "Index",
-    choices: [{ label: "Confirm", open: Confirm }, { label: "Close" }],
+    choices: [{ label: "Confirm", open: Confirm }, { label: "External", open: "other_pack:guide" }, { label: "Close" }],
 }
 fn open() { show_dialog(Welcome); }
 fn close() { clear_dialog(); }
@@ -46,6 +46,7 @@ fn close() { clear_dialog(); }
         serde_json::from_slice(&pack.resources["data/notices/dialog/index.json"]).unwrap();
     assert_eq!(index["type"], "minecraft:multi_action");
     assert_eq!(index["actions"][0]["action"]["dialog"], "notices:confirm");
+    assert_eq!(index["actions"][1]["action"]["dialog"], "other_pack:guide");
     assert!(function(&pack, "notices/function/open").contains("dialog show @s notices:welcome"));
     assert!(function(&pack, "notices/function/close").contains("dialog clear @s"));
 }
@@ -56,6 +57,8 @@ fn dialogs_validate_context_and_static_text() {
         r#"dialog Notice { title: "{player}" }"#,
         r#"dialog Notice { title: "Notice", body: "expected a list" }"#,
         r#"dialog Notice { title: "Notice", confirmation: true, choices: [{ label: "Only one" }] }"#,
+        r#"dialog Notice { title: "Notice", choices: [{ label: "Go", open: Missing }] }"#,
+        r#"dialog Notice { title: "Notice", choices: [{ label: "Go", open: "other pack:guide" }] }"#,
         r#"dialog Notice { title: "Notice" } #[tick] fn f() { show_dialog(Notice); }"#,
         r#"#[tick] fn f() { clear_dialog(); }"#,
     ] {

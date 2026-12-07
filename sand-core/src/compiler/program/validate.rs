@@ -2292,20 +2292,6 @@ pub(super) fn validate(
                     push(format!("{ptr}/{field}"), error);
                 }
             }
-            for (i, (_, destination)) in dialog.choices.iter().enumerate() {
-                if let Some(destination) = destination
-                    && !program
-                        .modules
-                        .iter()
-                        .flat_map(|module| &module.dialogs)
-                        .any(|dialog| dialog.id == *destination)
-                {
-                    push(
-                        format!("{ptr}/choices/{i}/1"),
-                        format!("unknown dialog destination `{destination}`"),
-                    );
-                }
-            }
         }
         for (index, advancement) in module.advancements.iter().enumerate() {
             let ptr = format!("/advancements/{index}");

@@ -2834,6 +2834,7 @@ A quoted namespaced ID can refer to a dialog in another pack.
 
 Use `choices: [{ label: "Read the guide", open: Guide }, { label: "Close" }]`
 for a navigation panel. A choice without `open` dismisses the dialog.
+`open: "other_pack:guide"` links to a dialog supplied by another pack.
 `confirmation: true` uses the native confirmation layout with exactly two
 choices. Use a `menu` when a button must run a gameplay callback.
 

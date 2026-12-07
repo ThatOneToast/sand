@@ -88,6 +88,37 @@ impl ConsoleSession {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_console(
+    mut reply: impl FnMut(&str) -> &'static str + Send + 'static,
+) -> (ConsoleSession, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let worker = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(read_response(&mut socket).unwrap().0, 1);
+        write_packet(&mut socket, 1, 2, "").unwrap();
+        while let Ok((2, 2, command)) = read_response(&mut socket) {
+            write_packet(
+                &mut socket,
+                2,
+                0,
+                reply(std::str::from_utf8(&command).unwrap()),
+            )
+            .unwrap();
+            assert_eq!(read_response(&mut socket).unwrap().0, 3);
+            write_packet(&mut socket, 3, 0, "The time is 0").unwrap();
+        }
+    });
+    (
+        Rcon::console_connection(port, "test-only".into()).unwrap(),
+        worker,
+    )
+}
+
 // Bounded retries also make a persistently unsuitable allocator fail clearly.
 fn allocate_port(game_port: u16, mut candidate: impl FnMut() -> Result<u16>) -> Result<u16> {
     for _ in 0..32 {

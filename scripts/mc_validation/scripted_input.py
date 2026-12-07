@@ -116,6 +116,7 @@ class ScriptedInput:
             self.publish()
 
     def poll(self, conn, write_varint):
+        """Return the position and rotation of any movement packet sent."""
         path = self.directory / "command.json"
         if not path.exists():
             return
@@ -141,6 +142,7 @@ class ScriptedInput:
         if not self.ready:
             raise ValueError("client is not ready")
         action = command.get("action")
+        movement = None
         if action == "attack":
             if set(command) != {"id", clock, "action", "uuid"}:
                 raise ValueError("invalid attack fields")
@@ -162,8 +164,10 @@ class ScriptedInput:
                 raise ValueError("invalid movement coordinates")
             # Harness only supports grounded movement, no horizontal collision.
             packet_id, payload = self.sent["move_player_pos_rot"], struct.pack(">dddffB", *position, 1)
+            movement = struct.unpack_from(">dddff", payload)
         else:
             raise ValueError("unsupported scripted action")
         conn.send_packet(packet_id, payload)
         self.sent_id = sequence
         self.publish()
+        return movement

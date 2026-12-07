@@ -298,6 +298,27 @@ class ScriptedInputTests(unittest.TestCase):
                                                 controls=self.controls))
         self.assertEqual(conn.sent[-4:], [(0, b"\x2a"), (0x2c, b""), (0x1c, challenge), (1, b"\xac\x02")])
 
+    def test_26_3_session_uses_scripted_movement_for_relative_teleport(self):
+        controls = ScriptedInput(self.directory, 777)
+        atomic_json(self.directory / "command.json", {
+            "id": 1, "deadline": time.monotonic() + 10,
+            "action": "move_pos_rot", "position": [5, 81, -2, -30, 10],
+        })
+        initial = b"\x01" + struct.pack(">ddddddffI", 0, 80, 0, 0, 0, 0, 0, 0, 0)
+        relative = b"\x02" + struct.pack(">ddddddffI", 1, 2, 3, 0, 0, 0, 5, -3, 0x1f)
+        conn = FakeConnection([(2, b""), (3, b""), (0x32, b""),
+                               (0x49, initial), (0x49, relative)])
+        conn.sock = object()
+        readable = ([conn.sock], [], [])
+        readiness = [readable] * 4 + [([], [], []), readable, readable]
+        with patch.object(client.select, "select", side_effect=readiness), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(client.run_session(conn, "localhost", 25565, 777, "Probe", 10,
+                                                controls=controls))
+        self.assertEqual(conn.sent[-2:], [
+            (31, struct.pack(">dddffB", 5, 81, -2, -30, 10, 1)),
+            (0, b"\x02" + struct.pack(">dddff", 6, 83, 1, -25, 7)),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -126,7 +126,6 @@ struct Session {
     armed: BTreeSet<usize>,
     selected: BTreeSet<usize>,
     releasing: BTreeSet<usize>,
-    stopped: Option<usize>,
     frames: Vec<Invocation>,
     dimensions: Vec<String>,
     stepping: StepMode,
@@ -271,7 +270,6 @@ impl Session {
             initial,
             selected: BTreeSet::new(),
             releasing: BTreeSet::new(),
-            stopped: None,
             frames: Vec::new(),
             dimensions,
             stepping: StepMode::Idle,
@@ -316,7 +314,6 @@ impl Session {
     fn sync(&mut self) -> Result<()> {
         let mut desired = self.initial.clone();
         desired.extend(&self.selected);
-        desired.extend(self.stopped);
         desired.extend(self.frames.iter().map(|frame| frame.site));
         desired.extend(
             self.sites
@@ -362,48 +359,42 @@ impl Session {
         Ok(false)
     }
 
-    fn poll(&mut self) -> Result<Option<Value>> {
+    fn poll(&mut self) -> Result<Vec<Value>> {
         for id in self.releasing.clone() {
             if !self.pending(id)? {
                 self.releasing.remove(&id);
             }
         }
         self.sync()?;
-        if self.stopped.is_some() {
-            return Ok(None);
-        }
+        let mut stops = Vec::new();
+        let mut finished_step = false;
         for id in self.armed.clone() {
-            if (!self.stepping.includes(&self.sites[id]) && !self.selected.contains(&id))
-                || !self.pending(id)?
-            {
+            if !self.pending(id)? {
                 continue;
             }
-            let reason = if self.selected.contains(&id) {
-                "breakpoint"
-            } else {
-                "step"
-            };
-            let mut snapshots = self.snapshot_frames(id)?;
-            snapshots.retain(|snapshot| !self.frames.iter().any(|frame| frame.id == snapshot.id));
-            if snapshots.is_empty() {
-                continue;
+            let breakpoint = self.selected.contains(&id) || self.initial.contains(&id);
+            let step = self.stepping.includes(&self.sites[id]);
+            for snapshot in self.snapshot_frames(id)? {
+                if self.frames.iter().any(|frame| frame.id == snapshot.id) {
+                    continue;
+                }
+                finished_step |= breakpoint || step;
+                stops.push(json!({
+                    "reason": if step && !breakpoint { "step" } else { "breakpoint" },
+                    "threadId": snapshot.id, "allThreadsStopped": false,
+                    "hitBreakpointIds": [id + 1],
+                }));
+                self.frames.push(snapshot);
             }
-            self.frames.extend(snapshots);
-            self.stopped = Some(id);
+        }
+        if finished_step {
             self.stepping = StepMode::Idle;
             self.sync()?;
-            return Ok(Some(json!({
-                "reason": reason, "threadId": THREAD, "allThreadsStopped": false,
-                "hitBreakpointIds": [id + 1],
-            })));
         }
-        Ok(None)
+        Ok(stops)
     }
 
     fn resume(&mut self, stepping: StepMode) -> Result<()> {
-        if let Some(id) = self.stopped.take() {
-            self.releasing.insert(id);
-        }
         self.releasing
             .extend(self.frames.iter().map(|frame| frame.site));
         self.frames.clear();
@@ -539,11 +530,9 @@ impl Session {
             "could not release invocation: {response}"
         );
         self.frames.retain(|frame| u64::from(frame.id) != thread);
-        self.stopped = match stepping {
-            StepMode::Idle => self.frames.first().map(|frame| frame.site),
-            _ => None,
-        };
-        self.stepping = stepping;
+        if !matches!(stepping, StepMode::Idle) {
+            self.stepping = stepping;
+        }
         self.sync()?;
         Ok(json!({ "allThreadsContinued": false }))
     }
@@ -569,13 +558,12 @@ impl Session {
     }
 
     fn invocation(&self, thread: u64) -> Option<&Invocation> {
-        self.frames.iter().find(|frame| {
-            if thread == u64::from(THREAD) {
-                self.stopped == Some(frame.site)
-            } else {
-                u64::from(frame.id) == thread
-            }
-        })
+        if thread == u64::from(THREAD) {
+            return self.frames.first();
+        }
+        self.frames
+            .iter()
+            .find(|frame| u64::from(frame.id) == thread)
     }
 }
 
@@ -790,8 +778,11 @@ pub(super) fn run() -> Result<()> {
             Err(RecvTimeoutError::Timeout) if attaching.is_none() => {
                 if let Some(session) = session.as_mut() {
                     match session.poll() {
-                        Ok(Some(stop)) => writer.event("stopped", stop)?,
-                        Ok(None) => {}
+                        Ok(stops) => {
+                            for stop in stops {
+                                writer.event("stopped", stop)?;
+                            }
+                        }
                         Err(error) => {
                             writer.event(
                                 "output",
@@ -942,7 +933,75 @@ impl<W: Write> Protocol<W> {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::snbt_entries;
+    use super::*;
+    use crate::dev::rcon::test_console;
+
+    #[test]
+    fn discovers_and_resumes_a_later_invocation_while_the_first_stays_paused() {
+        let mut snapshots = 0;
+        let (console, worker) = test_console(move |command| match command {
+            "execute if data storage test:wait pending[0]" => "Test passed",
+            "data get storage test:wait pending" => {
+                snapshots += 1;
+                if snapshots == 2 {
+                    "test:wait has the following contents: [{frame:{f0:1}}, {frame:{f0:2}}]"
+                } else {
+                    "test:wait has the following contents: [{frame:{f0:1}}]"
+                }
+            }
+            "data modify storage test:wait pending[{frame:{f0:2}}].frame.f0 set value 0" => {
+                "Modified test:wait"
+            }
+            _ => panic!("unexpected command: {command}"),
+        });
+        let pending = "execute if data storage test:wait pending[0]";
+        let mut session = Session {
+            console,
+            sites: vec![Site {
+                label: "waiting".into(),
+                owner: None,
+                path: "pack.sand".into(),
+                line: 3,
+                column: 1,
+                arm: String::new(),
+                release: String::new(),
+                probes: vec![pending.into()],
+                frames: vec![FrameProbe {
+                    pending: pending.into(),
+                    query: "data get storage test:wait pending[0].frame".into(),
+                    variables: Vec::new(),
+                    invocation: Some(0),
+                    callers: Vec::new(),
+                }],
+            }],
+            initial: BTreeSet::from([0]),
+            armed: BTreeSet::from([0]),
+            selected: BTreeSet::from([0]),
+            releasing: BTreeSet::new(),
+            frames: Vec::new(),
+            dimensions: Vec::new(),
+            stepping: StepMode::Idle,
+        };
+        assert_eq!(session.poll().unwrap()[0]["threadId"], 2);
+        let stops = session.poll().unwrap();
+        assert_eq!(stops.len(), 1);
+        assert_eq!(stops[0]["threadId"], 3);
+        assert_eq!(session.threads()["threads"].as_array().unwrap().len(), 3);
+        assert_eq!(session.stack_trace(3)["stackFrames"][0]["line"], 3);
+        assert_eq!(
+            session.scopes(Some(3))["scopes"][0]["variablesReference"],
+            3
+        );
+        assert_eq!(
+            session.continue_invocation(3, StepMode::Idle).unwrap()["allThreadsContinued"],
+            false
+        );
+        assert!(session.poll().unwrap().is_empty());
+        assert_eq!(session.stack_trace(2)["totalFrames"], 1);
+        assert_eq!(session.stack_trace(3)["totalFrames"], 0);
+        drop(session);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn keeps_quoted_separators_and_adjacent_rcon_feedback() {

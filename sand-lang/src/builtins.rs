@@ -2465,6 +2465,11 @@ pub const ATTRIBUTES: &[(&str, &str, &str)] = &[
         "Dispatch once when every listed parent fired for this player in the current cycle.",
     ),
     (
+        "payload",
+        "#[payload(Event)]",
+        "Forward the typed payload of a required current-cycle parent of this event.",
+    ),
+    (
         "within",
         "#[within(Event, ticks = 20)]",
         "Require a recent event for this player in addition to the current-cycle occurrence clause.",

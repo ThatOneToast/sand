@@ -14,6 +14,7 @@ struct Rule {
     mode: Match,
     parents: Vec<DefId>,
     windows: BTreeMap<DefId, i32>,
+    payload: Option<DefId>,
 }
 
 #[derive(Clone, Default)]
@@ -123,17 +124,22 @@ impl Cx {
                     continue;
                 };
                 if !event.params.is_empty() {
-                    let [parent] = rule.parents.as_slice() else {
+                    let parent = match (rule.payload, rule.parents.as_slice()) {
+                        (Some(parent), _) => Some(parent),
+                        (None, [parent]) => Some(*parent),
+                        _ => None,
+                    };
+                    let Some(parent) = parent else {
                         self.error(
                             "event", file, event.name.span,
-                            "a composed event cannot declare a payload with multiple parents; use `#[after(Event)]`",
+                            "a composed event cannot declare a payload with multiple parents unless an `after_all` clause names its source with `#[payload(Event)]`",
                         );
                         continue;
                     };
                     let compatible = self
                         .fn_slots
                         .get(&def)
-                        .zip(self.fn_slots.get(parent))
+                        .zip(self.fn_slots.get(&parent))
                         .is_some_and(|(derived, parent)| {
                             derived
                                 .params
@@ -152,8 +158,16 @@ impl Cx {
                         );
                         continue;
                     }
-                    composition.payload_sources.insert(*parent);
-                    composition.payload_parents.insert(def, *parent);
+                    composition.payload_sources.insert(parent);
+                    composition.payload_parents.insert(def, parent);
+                } else if rule.payload.is_some() {
+                    self.error(
+                        "event",
+                        file,
+                        event.name.span,
+                        "`payload` needs declared event parameters",
+                    );
+                    continue;
                 }
                 if composition.rules.len() >= 128 {
                     self.error(
@@ -207,10 +221,23 @@ impl Cx {
     fn event_rule(&mut self, module: ModuleId, file: FileId, item: &Item) -> Option<Rule> {
         let mut occurrence = None;
         let mut windows = BTreeMap::new();
+        let mut payload = None;
         for attr in &item.attrs {
             let mode = match attr.name() {
                 "after" | "after_all" => Match::All,
                 "after_any" => Match::Any,
+                "payload" => {
+                    let [arg] = attr.args.as_slice() else {
+                        self.error("event", file, attr.span, "use `#[payload(Event)]`");
+                        return None;
+                    };
+                    if payload.is_some() {
+                        self.error("event", file, attr.span, "choose one payload source");
+                        return None;
+                    }
+                    payload = Some(self.event_parent(module, file, arg)?);
+                    continue;
+                }
                 "within" => {
                     let [
                         source,
@@ -296,20 +323,25 @@ impl Cx {
             occurrence = Some((mode, parents));
         }
         let Some((mode, parents)) = occurrence else {
-            if !windows.is_empty() {
+            if !windows.is_empty() || payload.is_some() {
                 self.error(
                     "event",
                     file,
                     item.span,
-                    "`within` needs an occurrence clause on the same event",
+                    "`within` and `payload` need an occurrence clause on the same event",
                 );
             }
             return None;
         };
+        if payload.is_some_and(|parent| mode != Match::All || !parents.contains(&parent)) {
+            self.error("event", file, item.span, "a payload source must be a required current-cycle parent in `after` or `after_all`");
+            return None;
+        }
         Some(Rule {
             mode,
             parents,
             windows,
+            payload,
         })
     }
 

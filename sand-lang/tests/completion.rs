@@ -158,7 +158,14 @@ fn attributes_fit_what_they_are_attached_to() {
     exactly("#[|\nextern \"x:y\" fn ext();", &["player"]);
     exactly(
         "#[|\nevent Route;",
-        &["source", "after", "after_any", "after_all", "within"],
+        &[
+            "source",
+            "after",
+            "after_any",
+            "after_all",
+            "payload",
+            "within",
+        ],
     );
     exactly(
         "event Found;\n#[after(|)]\nevent Route;",

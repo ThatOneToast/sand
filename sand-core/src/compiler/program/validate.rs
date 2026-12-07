@@ -1717,7 +1717,7 @@ pub(super) fn validate(
                                         .any(|field| field.name == reference.field && !field.timer)
                             })
                 };
-                let zombie = archetype.entity.to_string() == "minecraft:zombie";
+                let living = ArchetypeBinding::native_living_mob(&archetype.entity);
                 match binding {
                     ArchetypeBinding::Tag { name, when } => {
                         if !ArchetypeBinding::valid_tag(name) {
@@ -1741,10 +1741,15 @@ pub(super) fn validate(
                         }
                     }
                     ArchetypeBinding::Attribute { attribute, value } => {
-                        if !zombie || ArchetypeBinding::zombie_attribute(attribute).is_none() {
+                        if ArchetypeBinding::native_attribute(&archetype.entity, attribute)
+                            .is_none()
+                        {
                             push(
                                 format!("{pointer}/attribute"),
-                                "attribute bindings support MaxHealth, MovementSpeed, AttackDamage and Armor on zombies".into(),
+                                format!(
+                                    "attribute binding `{attribute}` is unsupported on `{}`",
+                                    archetype.entity
+                                ),
                             );
                         }
                         if !composed_score(&value.score) {
@@ -1758,10 +1763,11 @@ pub(super) fn validate(
                         }
                     }
                     ArchetypeBinding::CurrentHealth { value } => {
-                        if !zombie {
+                        if !living {
                             push(
                                 format!("{pointer}/value"),
-                                "current health bindings require a zombie archetype".into(),
+                                "current health bindings require a supported living mob archetype"
+                                    .into(),
                             );
                         }
                         if !composed_score(&value.score) {
@@ -1785,10 +1791,10 @@ pub(super) fn validate(
                         when,
                         ..
                     } => {
-                        if !zombie {
+                        if !living {
                             push(
                                 format!("{pointer}/effect"),
-                                "effect bindings currently require a zombie archetype".into(),
+                                "effect bindings require a supported living mob archetype".into(),
                             );
                         }
                         if !syntax_id(effect) || !available(effect, "minecraft:mob_effect") {
@@ -1808,10 +1814,10 @@ pub(super) fn validate(
                         }
                     }
                     ArchetypeBinding::Equipment { slot, item, when } => {
-                        if !zombie || *slot == sand_components::EquipmentSlot::Body {
+                        if !ArchetypeBinding::native_equipment(&archetype.entity, *slot) {
                             push(
                                 format!("{pointer}/slot"),
-                                "equipment bindings require a zombie equipment slot".into(),
+                                format!("equipment slot is unsupported on `{}`", archetype.entity),
                             );
                         }
                         if !item_id(item) {

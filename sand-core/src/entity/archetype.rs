@@ -1299,6 +1299,15 @@ fn is_mutable_living<K: KnownEntityKind>() -> bool {
     K::LABEL == "zombie"
 }
 
+pub(crate) fn supports_portable_living_properties(entity: &sand_components::EntityTypeId) -> bool {
+    let entity = entity.as_resource_location();
+    entity.namespace() == "minecraft"
+        && matches!(
+            entity.path(),
+            "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "bogged" | "pig" | "cow"
+        )
+}
+
 /// Type-erased archetype definition consumed by the export pipeline.
 #[derive(Debug, Clone)]
 pub struct ArchetypeDefinition {
@@ -1342,14 +1351,14 @@ impl ArchetypeDefinition {
         components: Vec<ArchetypeComponent>,
         properties: Vec<ArchetypeProperty>,
     ) -> Self {
-        let zombie = source.entity.to_string() == "minecraft:zombie";
+        let living = supports_portable_living_properties(&source.entity);
         Self {
             id: source.id.clone(),
             version: source.version,
             entity_type: source.entity.clone(),
             kind_label: "entity",
-            living: zombie,
-            mutable_living: zombie,
+            living,
+            mutable_living: living,
             adoption: source
                 .adopt_every
                 .map(|ticks| Adoption::natural().every(Ticks::new(ticks))),

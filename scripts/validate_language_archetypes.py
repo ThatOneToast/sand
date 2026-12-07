@@ -84,6 +84,16 @@ class ArchetypeHarness(WorldGameplayHarness):
         self.send(f"execute as {guard_a} run function archetype_bindings:release_guard")
         self.check("GUARD_EQUIPMENT_RELEASED", f"unless items entity {guard_a} armor.head *")
         self.check("GUARD_EFFECT_RELEASED", f'unless data entity {guard_a} active_effects[{{id:"minecraft:speed"}}]')
+        for kind, tag, attach in [("skeleton", "archer", "attach_archer"), ("pig", "herd", "attach_herd")]:
+            target = f"@e[tag={tag},limit=1]"
+            self.send(f'summon minecraft:{kind} 4 120 0 {{Tags:["{tag}"],NoAI:1b}}')
+            self.send(f"execute as {target} run function archetype_bindings:{attach}")
+            self.eventually(f"{tag.upper()}_HEALTH", f"if data entity {target} {{Health:12.5f}}")
+            self.check(f"{tag.upper()}_EFFECT", f'if data entity {target} active_effects[{{id:"minecraft:speed"}}]')
+        archer = "@e[tag=archer,limit=1]"
+        self.check("ARCHER_HELMET", f"if items entity {archer} armor.head minecraft:iron_helmet")
+        self.send(f"execute as {archer} run function archetype_bindings:release_archer")
+        self.check("ARCHER_HELMET_RELEASED", f"unless items entity {archer} armor.head *")
 
 
 def main():

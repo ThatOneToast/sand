@@ -17,8 +17,10 @@ event Finished;
 
 struct Parcel { label: string, codes: Vec<number> }
 event Delivered(parcel: Parcel);
+event Gate;
 
-#[after(Delivered)]
+#[after_all(Delivered, Gate)]
+#[payload(Delivered)]
 event Accepted(parcel: Parcel);
 
 #[after(Accepted)]
@@ -94,9 +96,15 @@ pub fn native_miss() {
 pub fn parcel_a() {
     emit Delivered(Parcel { label: "old", codes: [1] });
     emit Delivered(Parcel { label: "alpha", codes: [24] });
+    emit Gate();
 }
 
 pub fn parcel_b() { emit Delivered(Parcel { label: "beta", codes: [48] }); }
+pub fn parcel_b_ready() { parcel_b(); emit Gate(); }
+
+pub fn check_no_parcel() {
+    if Result.parcels == 0 { raw!("say __SAND_EVENT_CHECK_NO_PARCEL__"); }
+}
 
 pub fn check_parcel_a() {
     if Result.parcels == 1 && Result.label == "alpha" && Result.code == 24 {

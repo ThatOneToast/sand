@@ -58,6 +58,11 @@ fn event_composition_rejects_cycles_payloads_and_manual_dispatch() {
             "payload must match its parent types and order",
         ),
         (
+            "#[payload(Delivered)]",
+            "#[payload(Opened)]",
+            "payload source must be a required current-cycle parent",
+        ),
+        (
             "emit Opened();",
             "emit Either();",
             "dispatched by its occurrence clause",

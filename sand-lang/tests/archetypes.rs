@@ -241,7 +241,7 @@ fn archetype_bindings_reject_invalid_ownership_and_fields() {
             "components: [Memory]",
             "composed entity State",
         ),
-        ("Entity::Zombie", "Entity::ArmorStand", "on zombies"),
+        ("Entity::Zombie", "Entity::ArmorStand", "unsupported on"),
         (
             "Attribute::MovementSpeed",
             "Attribute::MaxHealth",

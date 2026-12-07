@@ -2668,8 +2668,11 @@ impl Lower<'_> {
                             }
                             ArchetypeBinding::Attribute { attribute, value } => {
                                 ArchetypeProperty::PortableAttribute {
-                                    attribute: ArchetypeBinding::zombie_attribute(attribute)
-                                        .expect("validated zombie attribute"),
+                                    attribute: ArchetypeBinding::native_attribute(
+                                        &source.entity,
+                                        attribute,
+                                    )
+                                    .expect("validated native attribute"),
                                     objective: state_objective(
                                         &value.score.state.to_string(),
                                         &value.score.field,

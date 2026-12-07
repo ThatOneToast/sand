@@ -952,10 +952,35 @@ impl ArchetypeBinding {
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_.-+".contains(&byte))
     }
 
-    pub(in crate::compiler::program) fn zombie_attribute(
+    pub(in crate::compiler::program) fn native_living_mob(entity: &EntityTypeId) -> bool {
+        crate::entity::archetype::supports_portable_living_properties(entity)
+    }
+
+    pub(in crate::compiler::program) fn native_equipment(
+        entity: &EntityTypeId,
+        slot: sand_components::EquipmentSlot,
+    ) -> bool {
+        Self::native_living_mob(entity)
+            && !matches!(entity.as_resource_location().path(), "pig" | "cow")
+            && matches!(
+                slot,
+                sand_components::EquipmentSlot::Mainhand
+                    | sand_components::EquipmentSlot::Offhand
+                    | sand_components::EquipmentSlot::Head
+                    | sand_components::EquipmentSlot::Chest
+                    | sand_components::EquipmentSlot::Legs
+                    | sand_components::EquipmentSlot::Feet
+            )
+    }
+
+    pub(in crate::compiler::program) fn native_attribute(
+        entity: &EntityTypeId,
         attribute: &str,
     ) -> Option<sand_components::AttributeType> {
         use sand_components::AttributeType;
+        if !Self::native_living_mob(entity) {
+            return None;
+        }
         [
             AttributeType::MaxHealth,
             AttributeType::MovementSpeed,
@@ -963,7 +988,14 @@ impl ArchetypeBinding {
             AttributeType::Armor,
         ]
         .into_iter()
-        .find(|candidate| candidate.as_str() == attribute)
+        .find(|candidate| {
+            candidate.as_str() == attribute
+                && (*candidate != AttributeType::AttackDamage
+                    || matches!(
+                        entity.as_resource_location().path(),
+                        "zombie" | "husk" | "drowned"
+                    ))
+        })
     }
 
     pub(in crate::compiler::program) fn valid_native_flag(property: EntityNbtProperty) -> bool {

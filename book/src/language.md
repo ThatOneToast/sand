@@ -1489,9 +1489,10 @@ Conditional tags refresh on loaded reconciliation ticks. The native flags
 Releasing the archetype removes its owned tags and restores the native defaults
 of its owned flags.
 
-Zombie archetypes can also reconcile `Attribute::MaxHealth`,
-`Attribute::MovementSpeed`, `Attribute::AttackDamage`, and
-`Attribute::Armor` from `number` or `float` fields of their State components.
+Zombie, husk, drowned, skeleton, stray, bogged, pig, and cow archetypes
+can reconcile `Attribute::MaxHealth`, `Attribute::MovementSpeed`, and
+`Attribute::Armor` from numeric State fields. Zombie, husk, and drowned
+archetypes also support `Attribute::AttackDamage`.
 
 ```rust,ignore
 entity state GuardStats { health_limit: number = 32, speed: float = 0.125 }
@@ -1516,7 +1517,8 @@ component field at initialization and when that field changes. Sand clamps
 the applied value to the mob's native maximum. Ordinary damage and healing
 remain in effect between State changes.
 
-Zombie archetypes can own equipment slots and refresh native effects. Add
+These archetypes can refresh native effects. The zombie and skeleton families
+can also own armor and hand slots. Add
 `when: State.flag` to equip or apply the effect only while that boolean is
 true. Clearing the flag or releasing the archetype removes its owned
 equipment and effects.
@@ -2967,13 +2969,17 @@ in the next cycle.
 
 A single-parent `#[after(Event)]` can forward the parent's payload. Declare
 the same types in the same order. The composed event receives the last payload
-emitted by that player before the cycle snapshots occurrences. Multi-parent
-compositions consume occurrences alone.
+emitted by that player before the cycle snapshots occurrences. In an
+`#[after_all(...)]` composition, choose a required current-cycle parent
+with `#[payload(Parent)]`. Other parents and `within` clauses gate dispatch.
 
 ```rust,ignore
 event Delivered(code: number, label: string);
 
-#[after(Delivered)]
+event Authorized;
+
+#[after_all(Delivered, Authorized)]
+#[payload(Delivered)]
 event Accepted(code: number, label: string);
 ```
 
@@ -3029,7 +3035,7 @@ command and State models as Rust. Today the language covers:
 | --- | --- | --- |
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
 | Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
-| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, zombie health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
+| Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, mob health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
 | Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, single-parent same-cycle payload forwarding, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |
 | Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars, and VFX sequences | |

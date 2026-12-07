@@ -921,7 +921,7 @@ Function values can be passed to generic functions and saved in State. Dispatch
 only invokes compile-checked functions with the same signature. A missing or
 unrecognized callable skips the call and returns the value type's default.
 
-Callable targets currently run without a player or entity executor. Named
+Plain callable targets run without requiring a player or entity executor. Named
 targets must be concrete non-generic functions or associated functions. Define a
 closure in a generic body to retain a specialized value. Closures survive reload
 of the same compiled pack. Recompiling a changed source can invalidate stored
@@ -3032,7 +3032,7 @@ command and State models as Rust. Today the language covers:
 | Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, zombie health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
 | Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, single-parent same-cycle payload forwarding, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |
-| Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars | VFX sequences |
+| Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars, and VFX sequences | |
 | Data | custom items, crafting/cooking/stonecutting/smithing upgrade and trim recipes, item/block/entity tags, conditional multi-pool loot, damage types, native world predicates, advancements, written books and notice dialogs | broader triggers, worldgen, interactive dialog flows |
 | Gameplay systems | checked inventory transfers, player-owned HUDs, native menus, projectiles, player progression, sessions, abilities, State combat, bounded jobs, display scenes, player checkpoints, encounters, statuses, and online rosters | advanced owned lifecycle policies |
 

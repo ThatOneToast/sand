@@ -30,6 +30,10 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
+        Self::with_params(json!({"capabilities": {}}))
+    }
+
+    fn with_params(params: Value) -> Self {
         let (server, connection) = Connection::memory();
         let thread = std::thread::spawn(move || sand_lsp::run(server).expect("server runs"));
         let mut client = Client {
@@ -37,7 +41,7 @@ impl Client {
             next_id: 0,
             thread: Some(thread),
         };
-        let init = client.request("initialize", json!({"capabilities": {}}));
+        let init = client.request("initialize", params);
         assert_eq!(init["capabilities"]["hoverProvider"], true);
         assert_eq!(
             init["capabilities"]["renameProvider"]["prepareProvider"],
@@ -114,6 +118,45 @@ impl Client {
         self.request("shutdown", Value::Null);
         self.notify("exit", Value::Null);
         self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+#[test]
+fn external_library_uses_workspace_host_or_its_own_library_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let host = root.join("host");
+    let library = root.join("shared");
+    std::fs::create_dir(&host).unwrap();
+    std::fs::create_dir(&library).unwrap();
+    std::fs::write(host.join("pack.sand"), "#![pack(namespace = \"host\")]\n").unwrap();
+    std::fs::write(
+        host.join("sand.dependencies.json"),
+        r#"{"dependencies":[{"name":"rewards","path":"../shared"}]}"#,
+    )
+    .unwrap();
+    let entry = library.join("lib.sand");
+    let rules = library.join("rules.sand");
+    let source = "mod rules;\npub fn grant() { rules::award(); }\n";
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(&rules, "pub fn award() {}\n").unwrap();
+    let entry = entry.to_str().unwrap();
+    let host_uri = uri(host.to_str().unwrap());
+    for (params, count) in [
+        (json!({"capabilities": {}}), 2),
+        (json!({"capabilities": {}, "rootUri": host_uri}), 3),
+    ] {
+        let mut client = Client::with_params(params);
+        client.open(entry, source);
+        for (path, diagnostics) in client.diagnostics(count) {
+            assert!(diagnostics.is_empty(), "{path}: {diagnostics:?}");
+        }
+        let definition = client.request(
+            "textDocument/definition",
+            json!({"textDocument":{"uri":uri(entry)},"position":position(source,"award();")}),
+        );
+        assert_eq!(definition["uri"], uri(rules.to_str().unwrap()));
+        client.shutdown();
     }
 }
 

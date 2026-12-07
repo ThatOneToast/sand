@@ -1911,6 +1911,9 @@ impl Cx {
             }
         }
         let root = FileId(0);
+        if self.package.library_preview && pack_span.is_none() {
+            namespace = Some(("sand_library".into(), Span::default()));
+        }
         let Some((namespace, ns_span)) = namespace else {
             let span = pack_span.unwrap_or_default();
             self.diagnostics.push(

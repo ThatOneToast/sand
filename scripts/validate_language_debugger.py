@@ -30,7 +30,7 @@ pub fn entity_run() {
     Journal.value = local;
 }
 pub fn run() { probe(41); }
-pub fn run_two() { probe(41); probe(52); }
+pub fn run_later() { probe(52); }
 fn echo(value: number) -> number {
     return value;
 }
@@ -180,8 +180,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 dap.request("configurationDone")
                 dap.response(attach)
                 self.send("function line_debug:run")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.wait_stop(dap, 5)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "41" for item in variables):
@@ -189,14 +188,14 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.wait_value(0)
                 dap.request("next", {"threadId": 1})
                 dap.event("continued")
-                dap.event("stopped")
-                self.assert_frame(dap, 6)
+                self.wait_stop(dap, 6)
                 self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
-                self.send("function line_debug:run_two")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.send("function line_debug:run")
+                first = self.wait_stop(dap, 5)
+                self.send("function line_debug:run_later")
+                second = self.wait_stop(dap, 5)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
                 invocations = {}
                 for scope in scopes:
@@ -205,7 +204,7 @@ class DebuggerHarness(WorldGameplayHarness):
                         (item["value"], scope["variablesReference"])
                         for item in variables if item["name"] == "local"
                     )
-                if set(invocations) != {"41", "52"}:
+                if invocations != {"41": first, "52": second} or first == second:
                     raise ValidationFailure("debug adapter", f"expected two server invocations, got {invocations}")
                 thread_ids = {thread["id"] for thread in dap.request("threads")["threads"]}
                 if not set(invocations.values()).issubset(thread_ids):
@@ -220,19 +219,15 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.send("function line_debug:reset")
                 self.wait_value(0)
                 self.send("function line_debug:run")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.wait_stop(dap, 5)
                 dap.request("stepIn", {"threadId": 1})
-                dap.event("stopped")
-                self.assert_frame(dap, 16)
+                invocation = self.wait_stop(dap, 16)
                 self.wait_value(0)
-                frames = dap.request("stackTrace", {"threadId": 1})["stackFrames"]
+                frames = dap.request("stackTrace", {"threadId": invocation})["stackFrames"]
                 if len(frames) != 2 or frames[1]["name"] != "probe" or frames[1]["line"] != 5:
                     raise ValidationFailure("debug adapter", f"expected retained call site: {frames}")
-                invocation = dap.request("threads")["threads"][1]["id"]
                 dap.request("stepOut", {"threadId": invocation, "singleThread": True})
-                dap.event("stopped")
-                self.assert_frame(dap, 6)
+                self.wait_stop(dap, 6)
                 self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
@@ -246,11 +241,10 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.send('summon minecraft:marker 0 80 0 {Tags:["sand_debugger_probe"]}')
                 self.send('summon minecraft:marker 1 80 0 {Tags:["sand_debugger_probe"]}')
                 self.send("execute as @e[type=minecraft:marker,tag=sand_debugger_probe] at @s run function line_debug:entity_run")
-                dap.event("stopped")
-                self.assert_frame(dap, 11)
-                time.sleep(0.25)
+                first = self.wait_stop(dap, 11)
+                second = self.wait_stop(dap, 11)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
-                if len(scopes) != 2:
+                if first == second or {scope["variablesReference"] for scope in scopes} != {first, second}:
                     raise ValidationFailure("debug adapter", f"expected two entity frame scopes, got {scopes}")
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "73" for item in variables):
@@ -271,10 +265,12 @@ class DebuggerHarness(WorldGameplayHarness):
                     process.kill()
                     process.wait(timeout=5)
 
-    def assert_frame(self, dap, line):
-        frames = dap.request("stackTrace", {"threadId": 1})["stackFrames"]
+    def wait_stop(self, dap, line):
+        thread = dap.event("stopped")["threadId"]
+        frames = dap.request("stackTrace", {"threadId": thread})["stackFrames"]
         if not frames or frames[0]["line"] != line or frames[0]["source"]["path"] != str(self.args.source):
-            raise ValidationFailure("debug adapter", f"expected {self.args.source}:{line}, got {frames}")
+            raise ValidationFailure("debug adapter", f"thread {thread}: expected {self.args.source}:{line}, got {frames}")
+        return thread
 
 
 def main():

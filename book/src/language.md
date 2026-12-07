@@ -601,6 +601,8 @@ Set a line breakpoint at an instrumented statement in Zed. Continue releases the
 paused invocations at that site. Step Over looks for the next instrumented line
 in the same source function. Step Into also arms instrumented lines in called
 functions. Step Out uses the retained source caller of a paused composed call.
+Recursive calls that would suspend their caller remain outside this
+continuation model.
 The adapter displays the source location of a
 paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation

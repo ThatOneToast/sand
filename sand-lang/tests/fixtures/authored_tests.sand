@@ -114,15 +114,22 @@ fn applies_input_to_each_fixture_player() -> bool {
 
 fn prepare_attack() {
     prepare_move();
+    raw!("fill -2 80 -2 8 84 4 minecraft:air");
+    raw!("difficulty normal");
+    raw!("time set midnight");
+    raw!("gamemode survival @a");
+    raw!("tp @a 0.5 80 0.5 -90 0");
+    raw!("item replace entity @a weapon.mainhand with minecraft:diamond_sword");
     raw!("kill @e[tag=authored_target]");
-    raw!("summon minecraft:zombie 1.5 80 0.5 {UUID:[I;0,0,0,1],Tags:[\"authored_target\"],NoAI:1b,Silent:1b}");
+    raw!("summon minecraft:zombie 2 80 0.5 {UUID:[I;0,0,0,1],Tags:[\"authored_target\"],NoAI:1b,Silent:1b,PersistenceRequired:1b}");
     Scores.count = 0;
 }
 
 #[on(deal_damage)]
 fn record_hit() { Scores.count += 1; }
 
-#[test(players = 1, setup = prepare_attack, ticks = 44, input = [
+#[test(players = 1, setup = prepare_attack, ticks = 60, input = [
+    move_player(at = 10, player = 1, x = 0.625, y = 80, z = 0.5, yaw = -90),
     attack(at = 40, player = 1, target = "00000000-0000-0000-0000-000000000001"),
 ])]
 fn sends_melee_input() -> bool {

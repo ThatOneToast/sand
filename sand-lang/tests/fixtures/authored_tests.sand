@@ -14,6 +14,17 @@ global state Scores {
     loads: number,
 }
 
+dialog FixtureDone { title: "Fixture complete", button: "Dismiss" }
+dialog FixtureConfirmation {
+    title: "Continue?",
+    confirmation: true,
+    choices: [{ label: "Yes", open: FixtureDone }, { label: "No" }],
+}
+dialog FixtureLinks {
+    title: "Fixture links",
+    choices: [{ label: "Continue", open: FixtureConfirmation }, { label: "Dismiss" }],
+}
+
 #[load]
 fn note_load() { Scores.loads += 1; }
 
@@ -79,4 +90,41 @@ fn player_state_survives_reload() -> bool {
 #[test(setup = setup_tick, ticks = 2)]
 fn scheduled_work_runs_at_the_requested_tick() -> bool {
     return Scores.count == 2;
+}
+
+fn prepare_move() {
+    raw!("fill -2 79 -2 8 79 4 minecraft:stone");
+    raw!("gamemode creative @a");
+    raw!("tp @a 0.5 80 0.5");
+}
+
+#[test(players = 2, setup = prepare_move, ticks = 8, input = [
+    move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5),
+    move_player(at = 5, player = 2, x = 4.5, y = 80, z = 0.5),
+])]
+fn applies_input_to_each_fixture_player() -> bool {
+    let mut first = 0;
+    let mut second = 0;
+    for participant in players() {
+        if participant.x == 2.5 { first += 1; }
+        if participant.x == 4.5 { second += 1; }
+    }
+    return first == 1 && second == 1;
+}
+
+fn prepare_attack() {
+    prepare_move();
+    raw!("kill @e[tag=authored_target]");
+    raw!("summon minecraft:zombie 1.5 80 0.5 {UUID:[I;0,0,0,1],Tags:[\"authored_target\"],NoAI:1b,Silent:1b}");
+    Scores.count = 0;
+}
+
+#[on(deal_damage)]
+fn record_hit() { Scores.count += 1; }
+
+#[test(players = 1, setup = prepare_attack, ticks = 10, input = [
+    attack(at = 6, player = 1, target = "00000000-0000-0000-0000-000000000001"),
+])]
+fn sends_melee_input() -> bool {
+    return Scores.count == 1;
 }

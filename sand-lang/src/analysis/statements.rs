@@ -50,6 +50,7 @@ pub(super) enum Repeat<'a> {
     /// A compiler-owned breakpoint guard.
     Breakpoint {
         score: pc::FieldReference,
+        invocation: pc::FieldReference,
         server: bool,
         group: String,
     },
@@ -1259,6 +1260,7 @@ impl Cx {
         }
         let depth = body.temp_depth;
         let mut borrowed = Vec::new();
+        let mut slices: Vec<(&BorrowWriteback, collections::MutableSliceArgument)> = Vec::new();
         let mut retained_depth = depth;
         // A self-call or an argument expression can overwrite the callee's
         // parameter slots. Borrowed calls also retain the evaluated address.
@@ -1275,7 +1277,23 @@ impl Cx {
             for (index, ((_, _, param_ty), expr)) in slots.params.iter().zip(&exprs).enumerate() {
                 if slots.slice_params.contains_key(&index) {
                     let temp = self.temp(body);
-                    self.emit_slice_argument(body, &temp, *param_ty, expr, ops)?;
+                    if let Some(writeback) = slots.writebacks.iter().find(|out| out.index == index)
+                    {
+                        let address =
+                            self.prepare_mutable_slice(body, &temp, *param_ty, expr, ops)?;
+                        if borrowed.iter().any(|(_, other)| address.overlaps(other))
+                            || slices
+                                .iter()
+                                .any(|(_, other)| address.source == other.source)
+                        {
+                            self.error("borrow", file, expr.span(), "a mutable slice must have exclusive access to its source during the call");
+                            return None;
+                        }
+                        retained_depth = body.temp_depth;
+                        slices.push((writeback, address));
+                    } else {
+                        self.emit_slice_argument(body, &temp, *param_ty, expr, ops)?;
+                    }
                     values.push(Value::Read(temp));
                     continue;
                 }
@@ -1292,6 +1310,7 @@ impl Cx {
                     if borrowed
                         .iter()
                         .any(|(_, other)| Self::borrows_may_overlap(&address, other))
+                        || slices.iter().any(|(_, other)| other.overlaps(&address))
                     {
                         self.error(
                             "borrow",
@@ -1367,7 +1386,7 @@ impl Cx {
         } else {
             function
         };
-        body.temp_depth = depth;
+        body.temp_depth = retained_depth;
         ops.push(op_at(pc::Action::Call { function }, file, span));
         ops.push(op_at(
             pc::Action::PopFrame {
@@ -1380,6 +1399,11 @@ impl Cx {
             let output = self.slot(writeback.field.clone());
             self.write_address(body, dest, &output, span, ops);
         }
+        for (writeback, address) in &slices {
+            let output = self.slot(writeback.field.clone());
+            self.write_slice_argument(body, address, &output, span, ops);
+        }
+        body.temp_depth = depth;
         if borrowed
             .iter()
             .any(|(_, address)| self.address_is_guarded(address))
@@ -2809,16 +2833,33 @@ impl Cx {
             }
             Repeat::Breakpoint {
                 score,
+                invocation,
                 server,
                 group,
             } => {
-                direct = Some(pc::Condition::Range(pc::ScoreComparison {
-                    score,
-                    min: Some(1),
-                    max: Some(1),
-                }));
+                let armed =
+                    |score, min, max| pc::Condition::Range(pc::ScoreComparison { score, min, max });
+                test.push(Self::marker_set(0, file, span));
+                test.push(op_at(
+                    pc::Action::Branch {
+                        condition: armed(invocation.clone(), Some(1), None),
+                        then: vec![op_at(
+                            pc::Action::Branch {
+                                condition: armed(score, Some(1), Some(1)),
+                                then: vec![Self::marker_set(1, file, span)],
+                                otherwise: Vec::new(),
+                            },
+                            file,
+                            span,
+                        )],
+                        otherwise: Vec::new(),
+                    },
+                    file,
+                    span,
+                ));
+                retained.push(invocation);
                 pause = Some((server, group));
-                keep_needed = false;
+                keep_needed = true;
             }
             Repeat::Forever => {
                 test.push(Self::marker_set(1, file, span));

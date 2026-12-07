@@ -46,6 +46,7 @@ archetype Archer {
     bindings: [
         { health: GuardStats.current },
         { attribute: Attribute::MaxHealth, value: GuardStats.hearts },
+        { attribute: Attribute::MovementSpeed, modifier: "archetype_bindings:test_speed", operation: add_value, value: GuardStats.speed },
         { equipment: EquipmentSlot::Head, item: Item::IronHelmet },
         { effect: Effect::Speed, seconds: 5 },
     ],

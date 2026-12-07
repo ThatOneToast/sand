@@ -1217,6 +1217,15 @@ pub enum ArchetypeProperty {
     /// Current native health set on changes to a portable State objective.
     #[doc(hidden)]
     PortableCurrentHealth { objective: String, scale: f64 },
+    /// Native modifier driven by a validated portable State objective.
+    #[doc(hidden)]
+    PortableAttributeModifier {
+        attribute: AttributeType,
+        modifier: ResourceLocation,
+        operation: sand_components::AttributeOperation,
+        objective: String,
+        scale: f64,
+    },
     /// Idempotent named attribute modifier.
     AttributeModifier(AttributeModifierBinding),
     /// Unconditional status effect.
@@ -3856,6 +3865,37 @@ fn compile_property(
                 RefreshPolicy::Every(Ticks::new(1)),
             )
         }
+        ArchetypeProperty::PortableAttributeModifier {
+            attribute,
+            modifier,
+            operation,
+            objective,
+            scale,
+        } => {
+            let lowered = lower_scored_modifier(
+                definition,
+                (attribute, modifier, *operation),
+                (objective, *scale),
+                index,
+                root,
+            );
+            functions.extend(lowered.functions);
+            records.extend(lowered.records);
+            let previous = portable_modifier_objective(definition, attribute, modifier);
+            objectives.push(previous.clone());
+            let commands = [
+                format!("execute if score @s {previous} = @s {objective} run return 0"),
+                format!("scoreboard players operation @s {previous} = @s {objective}"),
+            ]
+            .into_iter()
+            .chain(lowered.commands)
+            .collect();
+            (
+                commands,
+                OwnershipPolicy::Exact,
+                RefreshPolicy::Every(Ticks::new(1)),
+            )
+        }
         ArchetypeProperty::AttributeModifier(binding) => {
             binding.validate(&id)?;
             if let NumericPropertySource::StateScore {
@@ -4264,42 +4304,74 @@ fn lower_attribute_modifier(
         }),
         NumericPropertySource::StateScore {
             objective, scale, ..
-        } => {
-            let helper = format!("{root}/property/{index}/modifier_macro");
-            let storage = format!("{}:__sand_entity", definition.id.namespace());
-            let args = format!(
-                "args.m{:012x}.{index}",
-                stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
-            );
-            Ok(NativeLowering {
-                commands: vec![
-                    remove,
-                    format!(
-                        "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
-                        1.0 / f64::from(*scale)
-                    ),
-                    format!(
-                        "function {}:{helper} with storage {storage} {args}",
-                        definition.id.namespace()
-                    ),
-                    format!("data remove storage {storage} {args}"),
-                    format!("data remove storage {storage} args"),
-                ],
-                records: vec![ComponentRecord::function(
-                    definition.id.namespace(),
-                    &helper,
-                    vec![format!(
-                        "$attribute @s {} modifier add {} $(value) {}",
-                        binding.attribute().as_str(),
-                        binding.id(),
-                        binding.operation().as_str()
-                    )],
-                )],
-                functions: vec![helper],
-                objectives: Vec::new(),
-            })
-        }
+        } => Ok(lower_scored_modifier(
+            definition,
+            (binding.attribute(), binding.id(), binding.operation()),
+            (objective, f64::from(*scale)),
+            index,
+            root,
+        )),
     }
+}
+
+fn lower_scored_modifier(
+    definition: &ArchetypeDefinition,
+    binding: (
+        &AttributeType,
+        &ResourceLocation,
+        sand_components::AttributeOperation,
+    ),
+    (objective, scale): (&str, f64),
+    index: usize,
+    root: &str,
+) -> NativeLowering {
+    let (attribute, modifier, operation) = binding;
+    let attribute = attribute.as_str();
+    let operation = operation.as_str();
+    let helper = format!("{root}/property/{index}/modifier_macro");
+    let storage = format!("{}:__sand_entity", definition.id.namespace());
+    let args = format!(
+        "args.m{:012x}.{index}",
+        stable_hash(&definition.id.to_string()) & 0xff_ffff_ffff_ffff
+    );
+    NativeLowering {
+        commands: vec![
+            format!("attribute @s {attribute} modifier remove {modifier}"),
+            format!(
+                "execute store result storage {storage} {args}.value double {} run scoreboard players get @s {objective}",
+                1.0 / scale
+            ),
+            format!(
+                "function {}:{helper} with storage {storage} {args}",
+                definition.id.namespace()
+            ),
+            format!("data remove storage {storage} {args}"),
+            format!("data remove storage {storage} args"),
+        ],
+        records: vec![ComponentRecord::function(
+            definition.id.namespace(),
+            &helper,
+            vec![format!(
+                "$attribute @s {attribute} modifier add {modifier} $(value) {operation}"
+            )],
+        )],
+        functions: vec![helper],
+        objectives: Vec::new(),
+    }
+}
+
+fn portable_modifier_objective(
+    definition: &ArchetypeDefinition,
+    attribute: &AttributeType,
+    modifier: &ResourceLocation,
+) -> String {
+    sand_commands::ObjectiveName::logical(format!(
+        "{}.portable_modifier.{}.{modifier}",
+        definition.id,
+        attribute.as_str()
+    ))
+    .as_str()
+    .to_owned()
 }
 
 fn portable_health_objectives(definition: &ArchetypeDefinition) -> (String, String) {
@@ -4583,6 +4655,20 @@ fn property_cleanup_commands(
                 format!("scoreboard players reset @s {clamped}"),
             ]
         }
+        ArchetypeProperty::PortableAttributeModifier {
+            attribute,
+            modifier,
+            ..
+        } => vec![
+            format!(
+                "attribute @s {} modifier remove {modifier}",
+                attribute.as_str()
+            ),
+            format!(
+                "scoreboard players reset @s {}",
+                portable_modifier_objective(definition, attribute, modifier)
+            ),
+        ],
         ArchetypeProperty::Health(_) | ArchetypeProperty::Attribute(_) => Vec::new(),
         ArchetypeProperty::AttributeModifier(binding) if owned(binding.ownership_policy()) => {
             vec![format!(
@@ -4684,6 +4770,17 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
                     NativePropertyKey::Attribute(NativeAttributeKey::new(attribute.clone())),
                     OwnershipPolicy::Exact,
                 ),
+                ArchetypeProperty::PortableAttributeModifier {
+                    attribute,
+                    modifier,
+                    ..
+                } => (
+                    NativePropertyKey::AttributeModifier {
+                        attribute: NativeAttributeKey::new(attribute.clone()),
+                        id: modifier.to_string(),
+                    },
+                    OwnershipPolicy::Exact,
+                ),
                 ArchetypeProperty::AttributeModifier(binding) => {
                     (binding.property_key(), binding.ownership_policy())
                 }
@@ -4726,6 +4823,7 @@ fn validate_definition(definition: &ArchetypeDefinition) -> Result<(), EntityDia
             ArchetypeProperty::Health(_)
                 | ArchetypeProperty::Attribute(_)
                 | ArchetypeProperty::PortableAttribute { .. }
+                | ArchetypeProperty::PortableAttributeModifier { .. }
                 | ArchetypeProperty::PortableCurrentHealth { .. }
                 | ArchetypeProperty::AttributeModifier(_)
                 | ArchetypeProperty::Effect(_)

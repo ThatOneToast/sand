@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A native notice dialog with static rich text and a dismiss button.",
+  "description": "A native dialog with static rich text and optional navigation choices.",
   "properties": {
     "body": {
       "description": "Ordered static text blocks.",
@@ -19,6 +19,33 @@
         "$ref": "defs-TextPart.schema.json"
       },
       "type": "array"
+    },
+    "choices": {
+      "description": "Ordered labels and optional dialog destinations. A missing destination dismisses the dialog.",
+      "items": {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "items": {
+              "$ref": "defs-TextPart.schema.json"
+            },
+            "type": "array"
+          },
+          {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        ],
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "confirmation": {
+      "description": "Use native yes/no layout with exactly two choices.",
+      "type": "boolean"
     },
     "id": {
       "description": "Dialog identity.",

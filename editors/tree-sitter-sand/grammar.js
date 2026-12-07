@@ -233,7 +233,7 @@ module.exports = grammar({
       ),
     parameters: ($) => seq('(', commaSep(choice($.receiver, $.parameter)), ')'),
     parameter: ($) => seq(optional($.mutable_specifier), field('name', $.identifier), ':', choice(field('type', $.slice_type), seq(optional(seq('&', 'mut')), field('type', $.type)))),
-    slice_type: ($) => seq('&', '[', field('element', $.type), ']'),
+    slice_type: ($) => seq('&', optional('mut'), '[', field('element', $.type), ']'),
 
     // ── Statements ─────────────────────────────────────────────────────────
     block: ($) => seq('{', repeat($._statement), '}'),

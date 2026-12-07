@@ -92,8 +92,17 @@ class ArchetypeHarness(WorldGameplayHarness):
             self.check(f"{tag.upper()}_EFFECT", f'if data entity {target} active_effects[{{id:"minecraft:speed"}}]')
         archer = "@e[tag=archer,limit=1]"
         self.check("ARCHER_HELMET", f"if items entity {archer} armor.head minecraft:iron_helmet")
+        speed = f"attribute {archer} minecraft:movement_speed modifier value get archetype_bindings:test_speed"
+        self.send(f"execute store result score #modifier archetype_probe run {speed} 1000")
+        self.check("ARCHER_MODIFIER", "if score #modifier archetype_probe matches 125")
+        self.send(f"execute as {archer} run function archetype_bindings:upgrade_guard")
+        time.sleep(0.2)
+        self.send(f"execute store result score #modifier archetype_probe run {speed} 1000")
+        self.check("ARCHER_MODIFIER_REFRESHED", "if score #modifier archetype_probe matches 250")
         self.send(f"execute as {archer} run function archetype_bindings:release_archer")
         self.check("ARCHER_HELMET_RELEASED", f"unless items entity {archer} armor.head *")
+        self.send(f"execute store success score #modifier archetype_probe run {speed}")
+        self.check("ARCHER_MODIFIER_RELEASED", "if score #modifier archetype_probe matches 0")
 
 
 def main():

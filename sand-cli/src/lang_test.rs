@@ -1,13 +1,13 @@
 //! Run Sand test entry points on a disposable vanilla server.
 use anyhow::{Context, Result, bail, ensure};
-use sand_lang::Analysis;
+use sand_lang::{Analysis, TestInput, TestInputAction};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) fn run(
     analysis: &Analysis,
@@ -51,12 +51,21 @@ pub(crate) fn run(
     crate::build::publication::publish_pack(&datapack, &pack.resources)?;
     let mut server = TestServer::start(&path, &jar)?;
     let mut version = None;
+    let mut startup_errors = Vec::new();
     server.wait_for(timeout, "server startup", |line| {
         if let Some((_, release)) = line.split_once("Starting minecraft server version ") {
             version = Some(release.trim().to_owned());
         }
+        if line.contains("/ERROR]") {
+            startup_errors.push(line.to_owned());
+        }
         line.contains("Done (") && line.contains("For help")
     })?;
+    ensure!(
+        startup_errors.is_empty(),
+        "Minecraft reported a test datapack startup error\n{}",
+        startup_errors.join("\n")
+    );
     let found = version.context("could not identify the Minecraft server version")?;
     let release = sand::version::MinecraftVersion::parse(&found)?;
     let expected = sand::version::MinecraftVersion::parse(&pack.target)?;
@@ -79,8 +88,11 @@ pub(crate) fn run(
                     &mut server,
                     client,
                     &path,
-                    &found,
-                    format!("SandTest{}_{player}", index + 1),
+                    FixtureConnection {
+                        version: &found,
+                        player: format!("SandTest{}_{player}", index + 1),
+                        input: !test.input.is_empty(),
+                    },
                     timeout,
                 )?;
             }
@@ -97,7 +109,13 @@ pub(crate) fn run(
             server.reload(timeout)?;
         }
         if let Some(ticks) = test.ticks {
-            server.step(ticks, timeout)?;
+            let mut elapsed = 0;
+            for input in &test.input {
+                server.step(input.tick - elapsed, timeout)?;
+                elapsed = input.tick;
+                clients.action(input, timeout)?;
+            }
+            server.step(ticks - elapsed, timeout)?;
         }
         let pass = format!(" __SAND_TEST_{index}_PASS__");
         let fail = format!(" __SAND_TEST_{index}_FAIL__");
@@ -177,11 +195,15 @@ impl TestServer {
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = socket.local_addr()?.port();
         std::fs::write(root.join("eula.txt"), "eula=true\n")?;
+        let flat = serde_json::json!({
+            "biome": "minecraft:plains",
+            "layers": [{ "block": "minecraft:bedrock", "height": 1 }],
+        });
         std::fs::write(
             root.join("server.properties"),
             format!(
                 "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n\
-                 level-type=minecraft:flat\ngenerate-structures=false\nview-distance=2\n\
+                 level-type=minecraft:flat\ngenerator-settings={flat}\ngenerate-structures=false\nview-distance=2\n\
                  simulation-distance=2\npause-when-empty-seconds=0\n"
             ),
         )?;
@@ -352,7 +374,20 @@ impl TestServer {
 
 #[derive(Default)]
 struct TestClients {
-    children: Vec<(String, Child)>,
+    children: Vec<TestClient>,
+}
+
+struct FixtureConnection<'a> {
+    version: &'a str,
+    player: String,
+    input: bool,
+}
+
+struct TestClient {
+    name: String,
+    child: Child,
+    control: Option<PathBuf>,
+    sent: u32,
 }
 
 impl TestClients {
@@ -361,13 +396,26 @@ impl TestClients {
         server: &mut TestServer,
         client: &Path,
         root: &Path,
-        version: &str,
-        player: String,
+        options: FixtureConnection<'_>,
         timeout: Duration,
     ) -> Result<()> {
+        let FixtureConnection {
+            version,
+            player,
+            input,
+        } = options;
         let log_path = root.join(format!("{player}.log"));
         let log = std::fs::File::create(&log_path)?;
-        let child = Command::new(client)
+        let mut command = Command::new(client);
+        let control = if input {
+            let control = root.join(format!("{player}-control"));
+            std::fs::create_dir(&control)?;
+            command.env("SAND_TEST_CONTROL", &control);
+            Some(control)
+        } else {
+            None
+        };
+        let child = command
             .env("SAND_TEST_HOST", Ipv4Addr::LOCALHOST.to_string())
             .env("SAND_TEST_PORT", server.port.to_string())
             .env("SAND_TEST_PLAYER", &player)
@@ -378,7 +426,12 @@ impl TestClients {
             .spawn()
             .with_context(|| format!("launch fixture client for {player}"))?;
         let joined = format!("{player} joined the game");
-        self.children.push((player, child));
+        self.children.push(TestClient {
+            name: player,
+            child,
+            control,
+            sent: 0,
+        });
         server
             .wait_for(timeout, "fixture player login", |line| {
                 line.ends_with(&joined)
@@ -393,8 +446,69 @@ impl TestClients {
             })
     }
 
+    fn action(&mut self, input: &TestInput, timeout: Duration) -> Result<()> {
+        let client = self
+            .children
+            .get_mut(usize::from(input.player - 1))
+            .context("missing input fixture player")?;
+        let control = client
+            .control
+            .as_ref()
+            .context("missing input fixture control directory")?;
+        let timeout = timeout.min(Duration::from_secs(25));
+        let read_status = |ready: &dyn Fn(&serde_json::Value) -> bool| -> Result<()> {
+            let deadline = Instant::now() + timeout;
+            loop {
+                match std::fs::read(control.join("status.json")) {
+                    Ok(bytes) => {
+                        let status: serde_json::Value = serde_json::from_slice(&bytes)?;
+                        if let Some(error) = status["error"].as_str() {
+                            bail!("{} fixture input failed: {error}", client.name);
+                        }
+                        if ready(&status) {
+                            return Ok(());
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+                ensure!(
+                    Instant::now() < deadline,
+                    "{} did not acknowledge fixture input",
+                    client.name
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        read_status(&|status| {
+            status["ready"] == true
+                && match &input.action {
+                    TestInputAction::Move(_) => true,
+                    TestInputAction::Attack(uuid) => {
+                        status["entities"][uuid.to_ascii_lowercase()].is_number()
+                    }
+                }
+        })?;
+        client.sent += 1;
+        let expires = (SystemTime::now().duration_since(UNIX_EPOCH)? + timeout).as_secs_f64();
+        let action = match &input.action {
+            TestInputAction::Move(position) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "move_pos_rot", "position": position,
+            }),
+            TestInputAction::Attack(uuid) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "attack", "uuid": uuid,
+            }),
+        };
+        let temporary = control.join("command.tmp");
+        std::fs::write(&temporary, serde_json::to_vec(&action)?)?;
+        std::fs::rename(temporary, control.join("command.json"))?;
+        read_status(&|status| status["sent_id"] == client.sent)?;
+        Ok(())
+    }
+
     fn disconnect(&mut self, server: &mut TestServer, timeout: Duration) -> Result<()> {
-        for (player, _) in &self.children {
+        for client in &self.children {
+            let player = &client.name;
             server.send(&format!("kick {player}"))?;
             let left = format!("{player} left the game");
             server.wait_for(timeout, "fixture player disconnect", |line| {
@@ -407,9 +521,9 @@ impl TestClients {
 
 impl Drop for TestClients {
     fn drop(&mut self) {
-        for (_, child) in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
+        for client in &mut self.children {
+            let _ = client.child.kill();
+            let _ = client.child.wait();
         }
     }
 }

@@ -49,7 +49,7 @@ mod traits;
 mod values;
 mod variants;
 
-pub use testing::TestCase;
+pub use testing::{TestCase, TestInput, TestInputAction};
 
 /// Index of a definition within an [`Analysis`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -2926,8 +2926,10 @@ impl Cx {
                 fields: self
                     .breakpoints
                     .keys()
-                    .map(|label| pc::ScoreField {
-                        name: label.clone(),
+                    .map(String::as_str)
+                    .chain(std::iter::once("__invocation_sequence"))
+                    .map(|name| pc::ScoreField {
+                        name: name.to_owned(),
                         default: 0,
                         bounds: None,
                         timer: false,
@@ -3120,12 +3122,14 @@ impl Cx {
                 );
             }
             let ty = self.resolve_type(module, &param.ty);
-            if param.slice && (param.mutable || self.defs[owner.0].kind == DefKind::Event) {
+            if param.slice
+                && ((param.mutable && !param.borrowed) || self.defs[owner.0].kind == DefKind::Event)
+            {
                 self.error(
                     "slice",
                     file,
                     param.span,
-                    "slice parameters are read-only function parameters",
+                    "slices are function parameters; use `&mut [T]` for writable access",
                 );
             }
             if param.borrowed {
@@ -3161,7 +3165,12 @@ impl Cx {
                 ));
             } else if param.slice {
                 let element = self.list_element(ty).unwrap_or(Ty::Unknown);
-                rendered.push(format!("{}: &[{}]", param.name.name, self.ty_name(element)));
+                rendered.push(format!(
+                    "{}: &{}[{}]",
+                    param.name.name,
+                    if param.borrowed { "mut " } else { "" },
+                    self.ty_name(element)
+                ));
             } else {
                 rendered.push(format!(
                     "{}{}: {}{}",
@@ -3202,7 +3211,7 @@ impl Cx {
                 storage.name_span = Span::default();
                 storage.info = DefInfo::Local {
                     ty,
-                    mutable: false,
+                    mutable: param.borrowed,
                     param: true,
                     owner: Some(owner),
                 };
@@ -4321,7 +4330,11 @@ impl Cx {
         }
         if let Some(slots) = &slots {
             for writeback in &slots.writebacks {
-                let local = slots.params[writeback.index].1;
+                let local = slots
+                    .slice_params
+                    .get(&writeback.index)
+                    .copied()
+                    .unwrap_or(slots.params[writeback.index].1);
                 body.borrow_outputs.push((
                     self.local_ref(local),
                     self.slot(writeback.field.clone()),
@@ -4348,7 +4361,7 @@ impl Cx {
                     BorrowedSlice {
                         source,
                         bounds: [first, last],
-                        mutable: false,
+                        mutable: function.params[index].borrowed,
                     },
                 );
             }

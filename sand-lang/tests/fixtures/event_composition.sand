@@ -9,6 +9,7 @@ player state Result {
     parcels: number,
     label: string,
     code: number,
+    alternative: number,
 }
 
 event Opened;
@@ -17,7 +18,14 @@ event Finished;
 
 struct Parcel { label: string, codes: Vec<number> }
 event Delivered(parcel: Parcel);
+event Replaced(parcel: Parcel);
 event Gate;
+
+#[after_any(Delivered, Replaced)]
+event Chosen(parcel: Parcel);
+
+#[on(Chosen)]
+fn record_choice(parcel: Parcel) { Result.alternative = parcel.codes[0]; }
 
 #[after_all(Delivered, Gate)]
 #[payload(Delivered)]
@@ -96,18 +104,25 @@ pub fn native_miss() {
 pub fn parcel_a() {
     emit Delivered(Parcel { label: "old", codes: [1] });
     emit Delivered(Parcel { label: "alpha", codes: [24] });
+    emit Replaced(Parcel { label: "replacement", codes: [99] });
     emit Gate();
 }
 
-pub fn parcel_b() { emit Delivered(Parcel { label: "beta", codes: [48] }); }
-pub fn parcel_b_ready() { parcel_b(); emit Gate(); }
+pub fn parcel_b() { emit Replaced(Parcel { label: "replacement", codes: [57] }); }
+pub fn parcel_b_ready() {
+    emit Delivered(Parcel { label: "beta", codes: [48] });
+    emit Gate();
+}
 
 pub fn check_no_parcel() {
-    if Result.parcels == 0 { raw!("say __SAND_EVENT_CHECK_NO_PARCEL__"); }
+    if Result.parcels == 0 && Result.alternative == 57 {
+        raw!("say __SAND_EVENT_CHECK_NO_PARCEL__");
+    }
 }
 
 pub fn check_parcel_a() {
-    if Result.parcels == 1 && Result.label == "alpha" && Result.code == 24 {
+    if Result.parcels == 1 && Result.label == "alpha" && Result.code == 24
+        && Result.alternative == 24 {
         raw!("say __SAND_EVENT_CHECK_PARCEL_A__");
     }
 }

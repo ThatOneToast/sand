@@ -30,7 +30,7 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
         );
         let climate = &resource("dimension/climate_hills")["generator"]["biome_source"];
         assert_eq!(climate["type"], "minecraft:multi_noise");
-        assert_eq!(climate["biomes"][1]["biome"], "noise_terrain:quartz_grove");
+        assert_eq!(climate["biomes"][1]["biome"], "noise_terrain:layered_grove");
         assert_eq!(
             climate["biomes"][1]["parameters"]["temperature"],
             serde_json::json!([0.0, 2.0])
@@ -45,9 +45,14 @@ fn authored_density_and_noise_generate_native_resources_for_each_target() {
         assert_eq!(entries.len(), 3);
         assert_eq!(
             entries[0]["if_true"]["biome_is"],
-            "noise_terrain:quartz_grove"
+            "noise_terrain:layered_grove"
         );
         assert_eq!(entries[1]["if_true"]["anchor"]["absolute"], 8);
+        let shelf = resource("worldgen/noise_settings/shelf_terrain");
+        let shelf = shelf[rule]["sequence"].as_array().unwrap();
+        assert_eq!(shelf[0]["if_true"]["noise"], "noise_terrain:ripple");
+        assert_eq!(shelf[0]["then_run"]["if_true"]["offset"], 0);
+        assert_eq!(shelf[1]["if_true"]["offset"], 2);
         assert_eq!(
             resource("worldgen/biome/quartz_grove")["carvers"],
             serde_json::json!(["noise_terrain:shallow_caves"])

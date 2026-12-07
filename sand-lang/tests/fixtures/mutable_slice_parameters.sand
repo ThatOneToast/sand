@@ -1,0 +1,27 @@
+#![pack(namespace = "language_probe", minecraft = "26.2")]
+
+fn add_range(items: &mut [number], amount: number) {
+    if items.is_empty() { return; }
+    items[0] += amount;
+}
+
+fn add_range_later(first: &mut [number], second: &mut [number]) {
+    wait(1, server = true);
+    add_range(first, 8);
+    second[0] += 8;
+}
+
+pub fn run() {
+    let mut vector_range: Vec<number> = [9, 10, 11];
+    let mut array_range = [1, 2, 3];
+    add_range_later(vector_range.borrow_slice_mut(1, 5), array_range.borrow_slice_mut(1, 2));
+    add_range(array_range, 6);
+    add_range(array_range.borrow_slice_mut(9, 2), 10);
+    if vector_range[0] == 9 && vector_range[1] == 18 && vector_range[2] == 11
+        && array_range[0] == 7 && array_range[1] == 10 && array_range[2] == 3
+    {
+        raw!("say __SAND_LANGUAGE_OK__");
+    } else {
+        raw!("say __SAND_LANGUAGE_FAILED__");
+    }
+}

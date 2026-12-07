@@ -127,24 +127,34 @@ fn external_library_uses_workspace_host_or_its_own_library_root() {
     let root = directory.path().canonicalize().unwrap();
     let host = root.join("host");
     let library = root.join("shared");
+    let support = root.join("support");
     std::fs::create_dir(&host).unwrap();
     std::fs::create_dir(&library).unwrap();
+    std::fs::create_dir(&support).unwrap();
     std::fs::write(host.join("pack.sand"), "#![pack(namespace = \"host\")]\n").unwrap();
     std::fs::write(
         host.join("sand.dependencies.json"),
         r#"{"dependencies":[{"name":"rewards","path":"../shared"}]}"#,
     )
     .unwrap();
+    std::fs::write(
+        library.join("sand.dependencies.json"),
+        r#"{"dependencies":[{"name":"support","path":"../support"}]}"#,
+    )
+    .unwrap();
+    let support_entry = support.join("lib.sand");
+    std::fs::write(&support_entry, "pub fn reward() {}\n").unwrap();
     let entry = library.join("lib.sand");
     let rules = library.join("rules.sand");
     let source = "mod rules;\npub fn grant() { rules::award(); }\n";
     std::fs::write(&entry, source).unwrap();
-    std::fs::write(&rules, "pub fn award() {}\n").unwrap();
+    let rules_source = "pub fn award() { crate::support::reward(); }\n";
+    std::fs::write(&rules, rules_source).unwrap();
     let entry = entry.to_str().unwrap();
     let host_uri = uri(host.to_str().unwrap());
     for (params, count) in [
-        (json!({"capabilities": {}}), 2),
-        (json!({"capabilities": {}, "rootUri": host_uri}), 3),
+        (json!({"capabilities": {}}), 3),
+        (json!({"capabilities": {}, "rootUri": host_uri}), 4),
     ] {
         let mut client = Client::with_params(params);
         client.open(entry, source);
@@ -156,6 +166,18 @@ fn external_library_uses_workspace_host_or_its_own_library_root() {
             json!({"textDocument":{"uri":uri(entry)},"position":position(source,"award();")}),
         );
         assert_eq!(definition["uri"], uri(rules.to_str().unwrap()));
+        let rule_uri = uri(rules.to_str().unwrap());
+        let params =
+            json!({"textDocument":{"uri":rule_uri},"position":position(rules_source,"reward();")});
+        let hover = client.request("textDocument/hover", params.clone());
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("fn reward()")
+        );
+        let definition = client.request("textDocument/definition", params);
+        assert_eq!(definition["uri"], uri(support_entry.to_str().unwrap()));
         client.shutdown();
     }
 }

@@ -14,7 +14,7 @@ use crate::error::Result as SandResult;
 use crate::resource_location::ResourceLocation;
 use crate::validation;
 use crate::worldgen::DensityFunctionExpr;
-use crate::{BiomeId, BlockId, BlockState};
+use crate::{BiomeId, BlockId, BlockState, NoiseId};
 
 const KIND: &str = "worldgen/noise_settings";
 
@@ -61,13 +61,13 @@ pub struct NoiseSettings {
     registry = sand_api_contract,
     path = "sand::component::TerrainSurface",
     module = "sand::component",
-    summary = "Chooses a terrain material where its optional biome and height filters match.",
-    context = "Earlier rules take priority. Omitted filters match all biomes or heights.",
+    summary = "Chooses a terrain material where its optional biome, height, depth, and noise filters match.",
+    context = "Earlier rules take priority. Omitted filters match every sample.",
     minecraft = "Emits a conditional entry in the target's native material or surface rule.",
     use_when = ["Changing the surface material by biome or height"],
     avoid_when = ["Using the default terrain block everywhere"],
     example = "use sand::component::TerrainSurface;",
-    fields(block = "Replacement terrain material.", biome = "Optional biome filter.", min_y = "Optional inclusive minimum absolute Y.", max_y = "Optional inclusive maximum absolute Y."),
+    fields(block = "Replacement terrain material.", biome = "Optional biome filter.", min_y = "Optional inclusive minimum absolute Y.", max_y = "Optional inclusive maximum absolute Y.", floor_depth = "Optional inclusive depth beneath a solid floor surface.", noise_threshold = "Optional 2D noise identity and inclusive minimum and maximum sample values."),
 )]
 pub struct TerrainSurface {
     /// Replacement terrain material.
@@ -82,6 +82,13 @@ pub struct TerrainSurface {
     /// Inclusive maximum absolute Y.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_y: Option<i32>,
+    /// Inclusive depth beneath a solid floor surface. Zero selects the floor block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_depth: Option<u16>,
+    /// Two-dimensional noise identity and inclusive minimum and maximum sample values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<(String, f64, f64)>")]
+    pub noise_threshold: Option<(NoiseId, f64, f64)>,
 }
 
 impl TerrainSurface {
@@ -107,6 +114,25 @@ impl TerrainSurface {
         if let Some(biome) = &self.biome {
             rule = when(
                 json!({"type": "minecraft:biome", "biome_is": biome.to_string()}),
+                rule,
+            );
+        }
+        if let Some(offset) = self.floor_depth {
+            rule = when(
+                json!({
+                    "type": "minecraft:stone_depth", "offset": offset,
+                    "add_surface_depth": false, "secondary_depth_range": 0,
+                    "surface_type": "floor",
+                }),
+                rule,
+            );
+        }
+        if let Some((noise, min, max)) = &self.noise_threshold {
+            rule = when(
+                json!({
+                    "type": "minecraft:noise_threshold", "noise": noise.to_string(),
+                    "min_threshold": min, "max_threshold": max,
+                }),
                 rule,
             );
         }
@@ -418,6 +444,16 @@ impl DatapackComponent for NoiseSettings {
                         KIND,
                         &format!("surface[{index}]"),
                         "surface Y bounds must be ordered and lie within -2032..=2031",
+                    ));
+                }
+                if let Some((_, min, max)) = &rule.noise_threshold
+                    && (!min.is_finite() || !max.is_finite() || min > max)
+                {
+                    return Err(validation::error(
+                        &self.location,
+                        KIND,
+                        &format!("surface[{index}].noise_threshold"),
+                        "noise bounds must be finite and ordered",
                     ));
                 }
             }

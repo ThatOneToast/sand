@@ -16,18 +16,41 @@ pub struct TestCase {
     pub players: u8,
     /// Optional number of game ticks advanced after setup and any reload.
     pub ticks: Option<u32>,
+    /// Ordered fixture client actions sent between deterministic tick steps.
+    pub input: Vec<TestInput>,
     /// Declaration file.
     pub file: FileId,
     /// Declaration name span.
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Default)]
+/// A fixture action delivered to one connected player after a specific tick.
+#[derive(Debug, Clone)]
+pub struct TestInput {
+    /// Ticks elapsed since setup and reload.
+    pub tick: u32,
+    /// One-based number of the receiving fixture client.
+    pub player: u8,
+    /// Native player input to transmit.
+    pub action: TestInputAction,
+}
+
+/// Native gameplay input supported by authored tests.
+#[derive(Debug, Clone)]
+pub enum TestInputAction {
+    /// Grounded movement to X, Y, Z with yaw and pitch.
+    Move([f64; 5]),
+    /// Melee attack against the currently tracked entity with this UUID.
+    Attack(String),
+}
+
+#[derive(Clone, Default)]
 pub(super) struct TestOptions {
     pub(super) setup: Option<DefId>,
     reload: bool,
     players: u8,
     ticks: Option<u32>,
+    input: Vec<TestInput>,
 }
 
 impl Cx {
@@ -101,19 +124,179 @@ impl Cx {
                         if let Ok(ticks) = u32::try_from(count) {
                             options.ticks = Some(ticks);
                         } else {
-                            self.error("test", file, value.span(), "test ticks must be nonnegative");
+                            self.error(
+                                "test",
+                                file,
+                                value.span(),
+                                "test ticks must be nonnegative",
+                            );
                         }
+                    }
+                }
+                (Some(key), AttrValue::Expr(Expr::Array(values, span)))
+                    if key.name == "input" && seen.insert("input") =>
+                {
+                    if values.len() > 32 {
+                        self.error(
+                            "test",
+                            file,
+                            *span,
+                            "a test input timeline supports at most 32 actions",
+                        );
+                    } else {
+                        options.input = values
+                            .iter()
+                            .filter_map(|value| {
+                                self.test_input(self.defs[def.0].module, file, value)
+                            })
+                            .collect();
                     }
                 }
                 _ => self.error(
                     "test",
                     file,
                     arg.span,
-                    "use unique `setup = function`, `reload = true`, `players = count`, and `ticks = count` options",
+                    "use unique `setup`, `reload`, `players`, `ticks`, and `input` test options",
                 ),
             }
         }
+        if options.input.iter().any(|value| {
+            value.player > options.players || options.ticks.is_none_or(|ticks| value.tick >= ticks)
+        }) {
+            self.error(
+                "test",
+                file,
+                attribute.span,
+                "input actions need a connected player and a tick before the final test tick",
+            );
+        }
+        options.input.sort_by_key(|value| value.tick);
         self.test_functions.insert(def, options);
+    }
+
+    fn test_input(&mut self, module: ModuleId, file: FileId, value: &Expr) -> Option<TestInput> {
+        let span = value.span();
+        let Expr::Call { path, args, .. } = value else {
+            self.error(
+                "test",
+                file,
+                span,
+                "expected move_player(...) or attack(...) in the input timeline",
+            );
+            return None;
+        };
+        let mut named = BTreeMap::new();
+        for arg in args {
+            if let (Some(name), ArgValue::Expr(value)) = (&arg.name, &arg.value)
+                && named.insert(name.name.as_str(), value).is_none()
+            {
+                continue;
+            }
+            self.error(
+                "test",
+                file,
+                arg.span,
+                "input arguments must have distinct names",
+            );
+            return None;
+        }
+        let tick = named
+            .remove("at")
+            .and_then(|value| self.eval_i32(module, file, value, Some(Ty::Number), None))
+            .and_then(|value| u32::try_from(value).ok());
+        let player = named
+            .remove("player")
+            .and_then(|value| self.eval_i32(module, file, value, Some(Ty::Number), None))
+            .filter(|value| (1..=4).contains(value));
+        let (Some(tick), Some(player)) = (tick, player) else {
+            self.error(
+                "test",
+                file,
+                span,
+                "input needs a nonnegative `at` tick and `player` in 1..=4",
+            );
+            return None;
+        };
+        let action = match path.last().name.as_str() {
+            "move_player" if path.segments.len() == 1 => {
+                let mut values = [0.0; 5];
+                for (index, (key, limit)) in [
+                    ("x", 30_000_000.0),
+                    ("y", 20_000_000.0),
+                    ("z", 30_000_000.0),
+                    ("yaw", 360.0),
+                    ("pitch", 90.0),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let number = match named.remove(key) {
+                        Some(Expr::Float(value, _)) => Some(*value),
+                        Some(Expr::Neg(inner, _)) if let Expr::Float(value, _) = inner.as_ref() => {
+                            Some(-*value)
+                        }
+                        Some(value) => self
+                            .eval_i32(module, file, value, Some(Ty::Number), None)
+                            .map(|value| value as f64),
+                        None if index >= 3 => Some(0.0),
+                        None => None,
+                    };
+                    let Some(number) = number.filter(|value| value.abs() <= limit) else {
+                        self.error(
+                            "test",
+                            file,
+                            span,
+                            format!("move_player needs `{key}` in -{limit}..={limit}"),
+                        );
+                        return None;
+                    };
+                    values[index] = number;
+                }
+                TestInputAction::Move(values)
+            }
+            "attack" if path.segments.len() == 1 => {
+                let Some(Expr::Str { value: uuid, .. }) = named.remove("target") else {
+                    self.error("test", file, span, "attack needs a target UUID string");
+                    return None;
+                };
+                if uuid.len() != 36
+                    || uuid.bytes().enumerate().any(|(index, byte)| {
+                        if matches!(index, 8 | 13 | 18 | 23) {
+                            byte != b'-'
+                        } else {
+                            !byte.is_ascii_hexdigit()
+                        }
+                    })
+                {
+                    self.error("test", file, span, "attack target must be a UUID");
+                    return None;
+                }
+                TestInputAction::Attack(uuid.clone())
+            }
+            _ => {
+                self.error(
+                    "test",
+                    file,
+                    span,
+                    "expected move_player(...) or attack(...) in the input timeline",
+                );
+                return None;
+            }
+        };
+        if let Some(name) = named.keys().next() {
+            self.error(
+                "test",
+                file,
+                span,
+                format!("unknown input argument `{name}`"),
+            );
+            return None;
+        }
+        Some(TestInput {
+            tick,
+            player: player as u8,
+            action,
+        })
     }
 
     pub(super) fn discover_tests(&mut self, lowerer: &Lowering) {
@@ -191,6 +374,7 @@ impl Cx {
                     reload: options.reload,
                     players: options.players,
                     ticks: options.ticks,
+                    input: options.input,
                     file: d.file,
                     span: d.name_span,
                 },

@@ -25,6 +25,7 @@ pub(super) struct Composition {
     tracked: BTreeMap<DefId, i32>,
     payload_sources: BTreeSet<DefId>,
     payload_parents: BTreeMap<DefId, DefId>,
+    payload_alternatives: BTreeSet<DefId>,
 }
 
 impl Composition {
@@ -124,31 +125,33 @@ impl Cx {
                     continue;
                 };
                 if !event.params.is_empty() {
-                    let parent = match (rule.payload, rule.parents.as_slice()) {
-                        (Some(parent), _) => Some(parent),
-                        (None, [parent]) => Some(*parent),
-                        _ => None,
+                    let parents = match (rule.payload, rule.mode, rule.parents.as_slice()) {
+                        (Some(parent), _, _) => vec![parent],
+                        (None, Match::All, [parent]) => vec![*parent],
+                        (None, Match::Any, parents) => parents.to_vec(),
+                        _ => Vec::new(),
                     };
-                    let Some(parent) = parent else {
+                    if parents.is_empty() {
                         self.error(
                             "event", file, event.name.span,
                             "a composed event cannot declare a payload with multiple parents unless an `after_all` clause names its source with `#[payload(Event)]`",
                         );
                         continue;
-                    };
-                    let compatible = self
-                        .fn_slots
-                        .get(&def)
-                        .zip(self.fn_slots.get(&parent))
-                        .is_some_and(|(derived, parent)| {
-                            derived
-                                .params
-                                .iter()
-                                .map(|param| param.2)
-                                .eq(parent.params.iter().map(|param| param.2))
-                                && derived.writebacks.is_empty()
-                                && parent.writebacks.is_empty()
-                        });
+                    }
+                    let compatible = parents.iter().all(|parent| {
+                        self.fn_slots
+                            .get(&def)
+                            .zip(self.fn_slots.get(parent))
+                            .is_some_and(|(derived, parent)| {
+                                derived
+                                    .params
+                                    .iter()
+                                    .map(|param| param.2)
+                                    .eq(parent.params.iter().map(|param| param.2))
+                                    && derived.writebacks.is_empty()
+                                    && parent.writebacks.is_empty()
+                            })
+                    });
                     if !compatible {
                         self.error(
                             "event",
@@ -158,8 +161,12 @@ impl Cx {
                         );
                         continue;
                     }
-                    composition.payload_sources.insert(parent);
-                    composition.payload_parents.insert(def, parent);
+                    composition.payload_sources.extend(&parents);
+                    if rule.mode == Match::Any {
+                        composition.payload_alternatives.insert(def);
+                    } else {
+                        composition.payload_parents.insert(def, parents[0]);
+                    }
                 } else if rule.payload.is_some() {
                     self.error(
                         "event",
@@ -515,12 +522,7 @@ impl Cx {
                 }
             }
             if let Some(&parent) = composition.payload_parents.get(&event) {
-                let parent_bank = self.event_parameter_banks(parent, "payload_current");
-                let targets = self.fn_slots[&event].params.clone();
-                for ((slot, _, ty), (_, source, _)) in targets.into_iter().zip(parent_bank) {
-                    let target = self.slot(slot);
-                    self.copy_value(&target, &source, ty, file, span, &mut matched);
-                }
+                matched.extend(self.forward_event_payload(event, parent, file, span));
             }
             if let Some(function) = self.function_reference(event) {
                 matched.push(op(pc::Action::Call { function }));
@@ -539,10 +541,16 @@ impl Cx {
                     .iter()
                     .rev()
                     .fold(Vec::new(), |otherwise, &parent| {
+                        let mut branch = if composition.payload_alternatives.contains(&event) {
+                            self.forward_event_payload(event, parent, file, span)
+                        } else {
+                            Vec::new()
+                        };
+                        branch.extend(matched.clone());
                         vec![op(cycle_branch(
                             self.event_score("current", parent),
                             1,
-                            matched.clone(),
+                            branch,
                             otherwise,
                         ))]
                     }),
@@ -570,6 +578,23 @@ impl Cx {
                 ));
             }
         }
+    }
+
+    fn forward_event_payload(
+        &mut self,
+        event: DefId,
+        parent: DefId,
+        file: FileId,
+        span: Span,
+    ) -> Vec<pc::Operation> {
+        let mut operations = Vec::new();
+        let parent_bank = self.event_parameter_banks(parent, "payload_current");
+        let targets = self.fn_slots[&event].params.clone();
+        for ((slot, _, ty), (_, source, _)) in targets.into_iter().zip(parent_bank) {
+            let target = self.slot(slot);
+            self.copy_value(&target, &source, ty, file, span, &mut operations);
+        }
+        operations
     }
     fn register_event_payload(
         &mut self,

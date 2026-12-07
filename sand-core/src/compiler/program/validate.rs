@@ -1740,7 +1740,10 @@ pub(super) fn validate(
                             );
                         }
                     }
-                    ArchetypeBinding::Attribute { attribute, value } => {
+                    ArchetypeBinding::Attribute { attribute, value }
+                    | ArchetypeBinding::AttributeModifier {
+                        attribute, value, ..
+                    } => {
                         if ArchetypeBinding::native_attribute(&archetype.entity, attribute)
                             .is_none()
                         {
@@ -1759,6 +1762,15 @@ pub(super) fn validate(
                             push(
                                 format!("{pointer}/value/scale"),
                                 "attribute scale must be 1 for number or 1000 for float".into(),
+                            );
+                        }
+                        if let ArchetypeBinding::AttributeModifier { operation, .. } = binding
+                            && ArchetypeBinding::native_modifier_operation(operation).is_none()
+                        {
+                            push(
+                                format!("{pointer}/operation"),
+                                "expected add_value, add_multiplied_base, or add_multiplied_total"
+                                    .into(),
                             );
                         }
                     }
@@ -2253,6 +2265,12 @@ pub(super) fn validate(
                     format!("duplicate dialog `{}`", dialog.id),
                 );
             }
+            if dialog.choices.len() > 16
+                || (dialog.confirmation && dialog.choices.len() != 2)
+                || (!dialog.choices.is_empty() && !dialog.button.is_empty())
+            {
+                push(format!("{ptr}/choices"), "a confirmation needs two choices, and a multi-action dialog needs one to sixteen choices without a notice button".into());
+            }
             let text_blocks = std::iter::once(("title".to_owned(), &dialog.title))
                 .chain(
                     dialog
@@ -2261,10 +2279,31 @@ pub(super) fn validate(
                         .enumerate()
                         .map(|(i, text)| (format!("body/{i}"), text)),
                 )
-                .chain(std::iter::once(("button".to_owned(), &dialog.button)));
+                .chain(std::iter::once(("button".to_owned(), &dialog.button)))
+                .chain(
+                    dialog
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (label, _))| (format!("choices/{i}/0"), label)),
+                );
             for (field, text) in text_blocks {
                 if let Some(error) = static_text_error(text, None) {
                     push(format!("{ptr}/{field}"), error);
+                }
+            }
+            for (i, (_, destination)) in dialog.choices.iter().enumerate() {
+                if let Some(destination) = destination
+                    && !program
+                        .modules
+                        .iter()
+                        .flat_map(|module| &module.dialogs)
+                        .any(|dialog| dialog.id == *destination)
+                {
+                    push(
+                        format!("{ptr}/choices/{i}/1"),
+                        format!("unknown dialog destination `{destination}`"),
+                    );
                 }
             }
         }

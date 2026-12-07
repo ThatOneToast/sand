@@ -256,6 +256,21 @@ fn views_accept_nested_bounds_and_inline_iteration_across_waits() {
 const MUTABLE: &str = include_str!("fixtures/mutable_views.sand");
 
 #[test]
+fn mutable_slice_parameters_accept_arrays_vectors_and_ranges_across_waits() {
+    let source = include_str!("fixtures/mutable_slice_parameters.sand");
+    compile(&analyze_one(source));
+    let identical = source.replace(
+        "array_range.borrow_slice_mut(1, 2)",
+        "vector_range.borrow_slice_mut(0, 2)",
+    );
+    assert!(
+        errors(&analyze_one(&identical))
+            .iter()
+            .any(|error| error.contains("exclusive access"))
+    );
+}
+
+#[test]
 fn mutable_views_and_borrow_parameters_share_guarded_addresses() {
     let analysis = analyze_one(MUTABLE);
     compile(&analysis);

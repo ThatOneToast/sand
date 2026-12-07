@@ -243,6 +243,11 @@ fn archetype_bindings_reject_invalid_ownership_and_fields() {
         ),
         ("Entity::Zombie", "Entity::ArmorStand", "unsupported on"),
         (
+            "operation: add_value",
+            "operation: unknown",
+            "expected add_value",
+        ),
+        (
             "Attribute::MovementSpeed",
             "Attribute::MaxHealth",
             "owned by both",

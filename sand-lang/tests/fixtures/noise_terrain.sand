@@ -30,6 +30,7 @@ configured_carver ShallowCaves {
 }
 
 biome QuartzGrove { carvers: [ShallowCaves] }
+biome LayeredGrove {}
 
 configured_feature QuartzDeposit {
     disk: { block: Block::QuartzBlock, replace: [Block::Stone], radius: 3, half_height: 1 },
@@ -46,7 +47,7 @@ terrain LayeredHills {
     density: Ground,
     router: { temperature: { abs: GentleRipple } },
     surface: [
-        { block: Block::GoldBlock, biome: QuartzGrove, min_y: 8, max_y: 16 },
+        { block: Block::GoldBlock, biome: LayeredGrove, min_y: 8, max_y: 16 },
         { block: Block::CopperBlock, min_y: 8 },
     ],
 }
@@ -55,6 +56,21 @@ dimension ClimateHills {
     noise_settings: LayeredHills,
     climate_biomes: [
         { biome: Biome::Desert, temperature: -1 },
-        { biome: QuartzGrove, temperature: [0, 2] },
+        { biome: LayeredGrove, temperature: [0, 2] },
     ],
 }
+
+dimension CaveHills { biome: QuartzGrove, noise_settings: QuartzHills }
+
+terrain ShelfTerrain {
+    min_y: 0,
+    height: 64,
+    block: Block::QuartzBlock,
+    density: { gradient: { from_y: 20, to_y: 24, from_value: 1, to_value: -1 } },
+    surface: [
+        { block: Block::GoldBlock, floor_depth: 0, noise: { source: Ripple, min: -20, max: 20 } },
+        { block: Block::CopperBlock, floor_depth: 2 },
+    ],
+}
+
+dimension Shelf { biome: Biome::Plains, noise_settings: ShelfTerrain }

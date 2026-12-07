@@ -424,6 +424,11 @@ or a borrowed range view. The callee can read its length, index it, iterate it,
 or take a narrower view. Sand captures the selected elements in the
 invocation's frame, so read-only slice parameters can cross a wait.
 
+Use `&mut [T]` to update the elements of a mutable local array, vector,
+or a writable range. The range is captured at the call and its elements
+are written back when the function returns, including across waits. A
+call can borrow multiple writable slices from distinct local collections.
+
 ```rust,ignore
 fn total(values: &[number]) -> number {
     let mut sum = 0;
@@ -500,6 +505,13 @@ The runner disconnects the clients before the next test.
 
 Use `ticks = 20` to freeze the game clock during setup, advance it by exactly
 20 ticks after setup and any reload, and assert against the resulting state.
+Tests can send native player input during that interval. For example,
+`input = [move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5)]`
+sends a movement packet after two elapsed ticks. Use
+`attack(at = 3, player = 1, target = "00000000-0000-0000-0000-000000000001")`
+to attack an entity the client is tracking. Actions use one-based player
+numbers. The provided fixture client uses a temporary control directory
+specified by `SAND_TEST_CONTROL` to acknowledge packet transmission.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share
 the disposable world during one suite, so initialize any State a test relies on.
@@ -587,11 +599,14 @@ environment. For example, save this as `.zed/debug.json`:
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
 paused invocations at that site. Step Over looks for the next instrumented line
 in the same source function. Step Into also arms instrumented lines in called
-functions. The adapter displays the source location of a
+functions. Step Out uses the retained source caller of a paused composed call.
+The adapter displays the source location of a
 paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation
-has its own scope when more than one is pending. The scopes keep showing
-their snapshots while Minecraft ticks.
+has a stable thread and local scope while it is paused. Continue on an
+invocation thread releases just that invocation. Continue on the Sand datapack
+thread releases the paused site. The scopes keep showing their snapshots while
+Minecraft ticks.
 
 Build with `sand lang build --break-file pack.sand` and pass
 `"breakFiles": ["pack.sand"]` in the Zed attach configuration to set
@@ -1517,6 +1532,11 @@ component field at initialization and when that field changes. Sand clamps
 the applied value to the mob's native maximum. Ordinary damage and healing
 remain in effect between State changes.
 
+Give an attribute binding a namespaced `modifier` identity to add a native
+modifier alongside its base value. Its `operation` defaults to `add_value`
+and also accepts `add_multiplied_base` or `add_multiplied_total`. Sand updates
+the modifier when its numeric State changes and removes it on release.
+
 These archetypes can refresh native effects. The zombie and skeleton families
 can also own armor and hand slots. Add
 `when: State.flag` to equip or apply the effect only while that boolean is
@@ -2153,15 +2173,15 @@ independent of the terrain settings. The generator affects newly generated
 chunks.
 
 An optional `surface` list overrides the material of solid terrain. The first
-entry whose biome and inclusive Y bounds match wins. Missing filters match
-every biome or height. Positions without a matching entry use the terrain's
-`block`.
+entry whose filters match wins. Filters include biome, inclusive Y bounds,
+`floor_depth` below the top solid block, and a two-dimensional noise range.
+Positions without a matching entry use the terrain's `block`.
 
 ```rust,ignore
 terrain GraniteRidge {
     min_y: 0, height: 96, block: Block::Stone, density: Ground,
     surface: [
-        { block: Block::SnowBlock, biome: Biome::SnowyPlains, min_y: 64 },
+        { block: Block::SnowBlock, biome: Biome::SnowyPlains, min_y: 64, floor_depth: 0 },
         { block: Block::Granite, min_y: 16, max_y: 31 },
     ],
 }
@@ -2786,8 +2806,8 @@ false or unavailable field closes or rejects that player's session.
 
 ### Notice dialogs
 
-A named `dialog` displays a native notice with fixed rich text and a dismiss
-button. Use `show_dialog` and `clear_dialog` in a player function.
+A named `dialog` displays a native notice, confirmation, or navigation panel
+with fixed rich text. Use `show_dialog` and `clear_dialog` in a player function.
 
 ```rust,ignore
 dialog Guide {
@@ -2808,6 +2828,11 @@ fn welcome() {
 The body and button are optional. Omit the button label to use the client's
 localized Done label. The title, body and button can use `Text::translate`.
 A quoted namespaced ID can refer to a dialog in another pack.
+
+Use `choices: [{ label: "Read the guide", open: Guide }, { label: "Close" }]`
+for a navigation panel. A choice without `open` dismisses the dialog.
+`confirmation: true` uses the native confirmation layout with exactly two
+choices. Use a `menu` when a button must run a gameplay callback.
 
 ### Named predicates
 
@@ -2972,6 +2997,9 @@ the same types in the same order. The composed event receives the last payload
 emitted by that player before the cycle snapshots occurrences. In an
 `#[after_all(...)]` composition, choose a required current-cycle parent
 with `#[payload(Parent)]`. Other parents and `within` clauses gate dispatch.
+For an `#[after_any(...)]` composition with a payload, all parents must
+carry the same payload types. The first parent in authored order that
+fired in the current cycle supplies the payload.
 
 ```rust,ignore
 event Delivered(code: number, label: string);
@@ -3036,10 +3064,10 @@ command and State models as Rust. Today the language covers:
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
 | Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
 | Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, mob health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
-| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, single-parent same-cycle payload forwarding, predicate guards, authored advancement completion, same-cycle and temporal event composition | additional native triggers and tracked changes |
+| Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, same-cycle payload forwarding, predicate guards, authored advancement completion, and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |
 | Text and feedback | chat, broadcast, actionbar, titles, translations, clickable text and tooltips, sounds, particles, boss bars, and VFX sequences | |
-| Data | custom items, crafting/cooking/stonecutting/smithing upgrade and trim recipes, item/block/entity tags, conditional multi-pool loot, damage types, native world predicates, advancements, written books and notice dialogs | broader triggers, worldgen, interactive dialog flows |
+| Data | custom items, crafting/cooking/stonecutting/smithing upgrade and trim recipes, item/block/entity tags, conditional multi-pool loot, damage types, native world predicates, advancements, written books, and notice, confirmation, and navigation dialogs | broader triggers, worldgen, and dialog inputs |
 | Gameplay systems | checked inventory transfers, player-owned HUDs, native menus, projectiles, player progression, sessions, abilities, State combat, bounded jobs, display scenes, player checkpoints, encounters, statuses, and online rosters | advanced owned lifecycle policies |
 
 `raw!("...")` covers single commands that have no builtin yet.

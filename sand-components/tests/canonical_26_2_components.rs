@@ -782,16 +782,14 @@ fn canonical_26_2_dialog_notice_with_button_action() {
         "body": [
             {"type": "minecraft:plain_message", "contents": {"text": "Choose an option."}}
         ],
-        "buttons": [
-            {
-                "label": {"text": "Start"},
-                "action": {"type": "minecraft:run_command", "command": "/function canon:start"},
-                "tooltip": {"text": "Begin your journey"},
-                "width": 150
-            }
-        ],
+        "action": {
+            "label": {"text": "Start"},
+            "action": {"type": "minecraft:run_command", "command": "/function canon:start"},
+            "tooltip": {"text": "Begin your journey"},
+            "width": 150
+        },
         "pause": true,
-        "external_title": true
+        "external_title": {"text": "Welcome!"}
     });
 
     assert_eq!(dialog.to_json(), expected);

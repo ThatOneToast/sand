@@ -16,7 +16,6 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 const THREAD: u32 = 1;
-const LOCALS: usize = 1;
 
 #[derive(Deserialize)]
 struct Request {
@@ -76,6 +75,25 @@ struct FrameProbe {
     pending: String,
     query: String,
     variables: Vec<LocalProbe>,
+    invocation: Option<usize>,
+    callers: Vec<Caller>,
+}
+
+#[derive(Clone)]
+struct Caller {
+    owner: Option<sand_lang::DefId>,
+    name: String,
+    path: PathBuf,
+    line: u32,
+    column: u32,
+}
+
+struct Invocation {
+    id: u32,
+    site: usize,
+    callers: Vec<Caller>,
+    variables: Vec<Value>,
+    release: String,
 }
 
 struct LocalProbe {
@@ -109,7 +127,7 @@ struct Session {
     selected: BTreeSet<usize>,
     releasing: BTreeSet<usize>,
     stopped: Option<usize>,
-    frames: Vec<Vec<Value>>,
+    frames: Vec<Invocation>,
     dimensions: Vec<String>,
     stepping: StepMode,
 }
@@ -205,23 +223,25 @@ impl Session {
                     pending: test,
                     query: query.clone(),
                     variables,
+                    invocation: probe
+                        .frame_fields
+                        .iter()
+                        .position(|field| field.field.ends_with("_debug_invocation")),
+                    callers: probe
+                        .origin
+                        .as_ref()
+                        .and_then(|origin| origin["debug_callers"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|origin| caller(&analysis, origin))
+                        .collect(),
                 });
             }
             ensure!(
                 !pending.is_empty(),
                 "breakpoint `{label}` has no compiled wait"
             );
-            let owner = analysis
-                .defs
-                .iter()
-                .enumerate()
-                .filter(|(_, def)| {
-                    def.file == *file
-                        && def.span.contains(span.start)
-                        && matches!(def.info, sand_lang::DefInfo::Function { .. })
-                })
-                .min_by_key(|(_, def)| def.span.end - def.span.start)
-                .map(|(id, _)| analysis.origin(sand_lang::DefId(id)));
+            let owner = source_owner(&analysis, *file, span.start);
             sites.push(Site {
                 label: label.clone(),
                 owner,
@@ -297,6 +317,7 @@ impl Session {
         let mut desired = self.initial.clone();
         desired.extend(&self.selected);
         desired.extend(self.stopped);
+        desired.extend(self.frames.iter().map(|frame| frame.site));
         desired.extend(
             self.sites
                 .iter()
@@ -362,7 +383,12 @@ impl Session {
             } else {
                 "step"
             };
-            self.frames = self.snapshot_frames(id)?;
+            let mut snapshots = self.snapshot_frames(id)?;
+            snapshots.retain(|snapshot| !self.frames.iter().any(|frame| frame.id == snapshot.id));
+            if snapshots.is_empty() {
+                continue;
+            }
+            self.frames.extend(snapshots);
             self.stopped = Some(id);
             self.stepping = StepMode::Idle;
             self.sync()?;
@@ -378,19 +404,20 @@ impl Session {
         if let Some(id) = self.stopped.take() {
             self.releasing.insert(id);
         }
+        self.releasing
+            .extend(self.frames.iter().map(|frame| frame.site));
         self.frames.clear();
         self.stepping = stepping;
         self.sync()
     }
 
-    fn snapshot_frames(&mut self, id: usize) -> Result<Vec<Vec<Value>>> {
+    fn snapshot_frames(&mut self, id: usize) -> Result<Vec<Invocation>> {
         let mut snapshots = Vec::new();
         for frame in &self.sites[id].frames {
-            if frame.variables.is_empty()
-                || !self
-                    .console
-                    .query(&frame.pending)?
-                    .starts_with("Test passed")
+            if !self
+                .console
+                .query(&frame.pending)?
+                .starts_with("Test passed")
             {
                 continue;
             }
@@ -402,7 +429,7 @@ impl Session {
             {
                 for dimension in &self.dimensions {
                     let response = self.console.query(&format!(
-                        "execute in {dimension} as {selector},limit=16] run data get entity @s {path}"
+                        "execute in {dimension} as {selector},distance=0..,limit=16] run data get entity @s {path}"
                     ))?;
                     let mut remainder = response.as_str();
                     // RCON concatenates feedback from the selected entities.
@@ -410,13 +437,26 @@ impl Session {
                         let Some((fields, rest)) = snbt_entries(value, '{', '}') else {
                             break;
                         };
-                        snapshots.push(frame.variables(&fields));
+                        if let Some(invocation) = frame.invocation(&fields) {
+                            let (key, serial) = invocation;
+                            let release = format!(
+                                "execute in {dimension} as {selector},distance=0..,nbt={{data:{{sand_wait:{{{key}:{serial}}}}}}}] run data modify entity @s {path}.{key} set value 0"
+                            );
+                            snapshots.push(Invocation {
+                                id: serial + 1,
+                                site: id,
+                                callers: frame.callers.clone(),
+                                variables: frame.variables(&fields),
+                                release,
+                            });
+                        }
                         remainder = rest;
                     }
                 }
             } else if let Some(queue) = frame.query.strip_suffix("[0].frame") {
                 let response = self.console.query(queue)?;
-                if let Some((_, value)) = data_contents(&response)
+                if let Some(storage) = queue.strip_prefix("data get storage ")
+                    && let Some((_, value)) = data_contents(&response)
                     && let Some((entries, _)) = snbt_entries(value, '[', ']')
                 {
                     for entry in entries {
@@ -426,59 +466,151 @@ impl Session {
                                 .find_map(|field| field.strip_prefix("frame:").map(str::trim))
                             && let Some((fields, _)) = snbt_entries(value, '{', '}')
                         {
-                            snapshots.push(frame.variables(&fields));
+                            if let Some((key, serial)) = frame.invocation(&fields) {
+                                let release = format!(
+                                    "data modify storage {storage}[{{frame:{{{key}:{serial}}}}}].frame.{key} set value 0"
+                                );
+                                snapshots.push(Invocation {
+                                    id: serial + 1,
+                                    site: id,
+                                    callers: frame.callers.clone(),
+                                    variables: frame.variables(&fields),
+                                    release,
+                                });
+                            }
                         }
                     }
                 }
             }
         }
-        snapshots.retain(|variables| !variables.is_empty());
+        snapshots.sort_by_key(|frame| frame.id);
+        snapshots.dedup_by_key(|frame| frame.id);
         Ok(snapshots)
     }
 
-    fn scopes(&self) -> Value {
+    fn scopes(&self, frame_id: Option<u64>) -> Value {
         let scopes = self
             .frames
             .iter()
-            .enumerate()
-            .map(|(index, _)| {
+            .filter(|frame| {
+                frame_id.is_none_or(|id| id == u64::from(THREAD) || id == u64::from(frame.id))
+            })
+            .map(|frame| {
                 let name = if self.frames.len() == 1 {
                     "Locals".to_owned()
                 } else {
-                    format!("Invocation {} locals", index + 1)
+                    format!("Invocation {} locals", frame.id - 1)
                 };
                 json!({ "name": name, "presentationHint": "locals",
-                "variablesReference": index + LOCALS, "expensive": false })
+                "variablesReference": frame.id, "expensive": false })
             })
             .collect::<Vec<_>>();
         json!({ "scopes": scopes })
     }
 
     fn variables(&self, reference: &Value) -> Result<Value> {
-        ensure!(self.stopped.is_some(), "execution is running");
-        let index = reference
-            .as_u64()
-            .and_then(|reference| usize::try_from(reference).ok())
-            .and_then(|reference| reference.checked_sub(LOCALS))
+        let id = reference.as_u64().context("unknown variable scope")?;
+        let variables = self
+            .frames
+            .iter()
+            .find(|frame| u64::from(frame.id) == id)
             .context("unknown variable scope")?;
-        let variables = self.frames.get(index).context("unknown variable scope")?;
-        Ok(json!({ "variables": variables }))
+        Ok(json!({ "variables": variables.variables }))
     }
 
-    fn stack_trace(&self) -> Value {
-        let frames = self
-            .stopped
-            .map(|id| {
-                let site = &self.sites[id];
-                json!({ "id": THREAD, "name": site.label,
-                    "source": { "name": site.path.file_name(), "path": site.path },
-                    "line": site.line, "column": site.column,
-                })
+    fn threads(&self) -> Value {
+        let mut threads = vec![json!({ "id": THREAD, "name": "Sand datapack" })];
+        threads.extend(self.frames.iter().map(|frame| {
+            json!({
+                "id": frame.id, "name": format!("Invocation {}", frame.id - 1)
             })
-            .into_iter()
-            .collect::<Vec<_>>();
+        }));
+        json!({ "threads": threads })
+    }
+
+    fn continue_invocation(&mut self, thread: u64, stepping: StepMode) -> Result<Value> {
+        let frame = self
+            .frames
+            .iter()
+            .find(|frame| u64::from(frame.id) == thread)
+            .context("unknown stopped invocation")?;
+        let response = self.console.query(&frame.release)?;
+        ensure!(
+            response.contains("Modified"),
+            "could not release invocation: {response}"
+        );
+        self.frames.retain(|frame| u64::from(frame.id) != thread);
+        self.stopped = match stepping {
+            StepMode::Idle => self.frames.first().map(|frame| frame.site),
+            _ => None,
+        };
+        self.stepping = stepping;
+        self.sync()?;
+        Ok(json!({ "allThreadsContinued": false }))
+    }
+
+    fn stack_trace(&self, thread: u64) -> Value {
+        let frames = self
+            .invocation(thread)
+            .map(|frame| {
+                let site = &self.sites[frame.site];
+                let top = json!({ "id": thread, "name": site.label,
+                "source": { "name": site.path.file_name().and_then(|name| name.to_str()), "path": site.path },
+                    "line": site.line, "column": site.column,
+                });
+                std::iter::once(top).chain(frame.callers.iter().enumerate().map(|(depth, caller)| {
+                json!({ "id": (1_u64 << 32) + thread * 256 + depth as u64, "name": caller.name,
+                    "source": { "name": caller.path.file_name().and_then(|name| name.to_str()), "path": caller.path },
+                    "line": caller.line, "column": caller.column,
+                })
+            })).collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         json!({ "stackFrames": frames, "totalFrames": frames.len() })
     }
+
+    fn invocation(&self, thread: u64) -> Option<&Invocation> {
+        self.frames.iter().find(|frame| {
+            if thread == u64::from(THREAD) {
+                self.stopped == Some(frame.site)
+            } else {
+                u64::from(frame.id) == thread
+            }
+        })
+    }
+}
+
+fn caller(analysis: &sand_lang::Analysis, origin: &Value) -> Option<Caller> {
+    let file = sand_lang::FileId(usize::try_from(origin["file"].as_u64()?).ok()?);
+    let start = usize::try_from(origin["start"].as_u64()?).ok()?;
+    let source = analysis.package.files.get(file.0)?;
+    let position = source.lines.utf16(start);
+    let owner = source_owner(analysis, file, start);
+    Some(Caller {
+        owner,
+        name: owner.map_or_else(|| "caller".into(), |owner| analysis.def(owner).name.clone()),
+        path: source.path.clone(),
+        line: position.line + 1,
+        column: position.col + 1,
+    })
+}
+
+fn source_owner(
+    analysis: &sand_lang::Analysis,
+    file: sand_lang::FileId,
+    start: usize,
+) -> Option<sand_lang::DefId> {
+    analysis
+        .defs
+        .iter()
+        .enumerate()
+        .filter(|(_, def)| {
+            def.file == file
+                && def.span.contains(start)
+                && matches!(def.info, sand_lang::DefInfo::Function { .. })
+        })
+        .min_by_key(|(_, def)| def.span.end - def.span.start)
+        .map(|(id, _)| analysis.origin(sand_lang::DefId(id)))
 }
 
 fn data_contents(response: &str) -> Option<(&str, &str)> {
@@ -538,6 +670,17 @@ fn snbt_entries(value: &str, open: char, close: char) -> Option<(Vec<&str>, &str
 }
 
 impl FrameProbe {
+    fn invocation(&self, fields: &[&str]) -> Option<(String, u32)> {
+        let key = format!("f{}", self.invocation?);
+        let serial = fields.iter().find_map(|entry| {
+            let (field, value) = entry.split_once(':')?;
+            (field.trim() == key)
+                .then(|| value.trim().parse::<u32>().ok())
+                .flatten()
+        })?;
+        (serial != 0 && serial <= i32::MAX as u32).then_some((key, serial))
+    }
+
     fn variables(&self, entries: &[&str]) -> Vec<Value> {
         let fields: BTreeMap<usize, &str> = entries
             .iter()
@@ -630,9 +773,10 @@ pub(super) fn run() -> Result<()> {
                             writer.response(&attach, Ok(json!({})))?;
                         }
                     }
-                    "continue" | "next" | "stepIn" if success => writer.event(
+                    "continue" | "next" | "stepIn" | "stepOut" if success => writer.event(
                         "continued",
-                        json!({ "threadId": THREAD, "allThreadsContinued": true }),
+                        json!({ "threadId": request.arguments["threadId"].as_u64().unwrap_or(u64::from(THREAD)),
+                            "allThreadsContinued": request.arguments["threadId"].as_u64().is_none_or(|thread| thread == u64::from(THREAD)) }),
                     )?,
                     "disconnect" => {
                         drop(session.take());
@@ -673,7 +817,9 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
                 && request.arguments["columnsStartAt1"] != false,
             "the Sand debugger uses one-based source locations"
         );
-        return Ok(json!({ "supportsConfigurationDoneRequest": true }));
+        return Ok(
+            json!({ "supportsConfigurationDoneRequest": true, "supportsSingleThreadExecutionRequests": true }),
+        );
     }
     if request.command == "disconnect" {
         return Ok(json!({}));
@@ -684,26 +830,48 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
             session.set_breakpoints(serde_json::from_value(request.arguments.clone())?)
         }
         "configurationDone" => Ok(json!({})),
-        "threads" => Ok(json!({ "threads": [{ "id": THREAD, "name": "Sand datapack" }] })),
-        "stackTrace" => Ok(session.stack_trace()),
-        "scopes" => Ok(session.scopes()),
+        "threads" => Ok(session.threads()),
+        "stackTrace" => Ok(session.stack_trace(
+            request.arguments["threadId"]
+                .as_u64()
+                .unwrap_or(u64::from(THREAD)),
+        )),
+        "scopes" => Ok(session.scopes(request.arguments["frameId"].as_u64())),
         "variables" => session.variables(&request.arguments["variablesReference"]),
         "continue" => {
+            if let Some(thread) = request.arguments["threadId"].as_u64()
+                && thread != u64::from(THREAD)
+            {
+                return session.continue_invocation(thread, StepMode::Idle);
+            }
             session.resume(StepMode::Idle)?;
             Ok(json!({ "allThreadsContinued": true }))
         }
-        "next" | "stepIn" => {
-            let id = session
-                .stopped
+        "next" | "stepIn" | "stepOut" => {
+            let thread = request.arguments["threadId"]
+                .as_u64()
+                .unwrap_or(u64::from(THREAD));
+            let frame = session
+                .invocation(thread)
                 .context("stop at a breakpoint before stepping")?;
-            let mode = if request.command == "next" {
-                session.sites[id]
+            let mode = match request.command.as_str() {
+                "next" => session.sites[frame.site]
                     .owner
-                    .map_or(StepMode::Any, StepMode::Within)
-            } else {
-                StepMode::Any
+                    .map_or(StepMode::Any, StepMode::Within),
+                "stepOut" => StepMode::Within(
+                    frame
+                        .callers
+                        .first()
+                        .and_then(|caller| caller.owner)
+                        .context("no retained source caller to step out to")?,
+                ),
+                _ => StepMode::Any,
             };
-            session.resume(mode)?;
+            if thread == u64::from(THREAD) {
+                session.resume(mode)?;
+            } else {
+                session.continue_invocation(thread, mode)?;
+            }
             Ok(json!({}))
         }
         "pause" => {

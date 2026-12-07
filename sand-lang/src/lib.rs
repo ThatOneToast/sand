@@ -58,7 +58,7 @@ pub mod vanilla;
 
 pub use analysis::{
     Analysis, Context, DebugLine, Def, DefId, DefInfo, DefKind, FunctionType, Reference, TestCase,
-    Ty, analyze, analyze_debug, analyze_debug_files, analyze_tests,
+    TestInput, TestInputAction, Ty, analyze, analyze_debug, analyze_debug_files, analyze_tests,
 };
 pub use diagnostic::{Diagnostic, Severity};
 pub use package::{

@@ -577,17 +577,17 @@ pub enum AdvancementCriterion {
     },
 }
 
-/// A native notice dialog with static rich text and a dismiss button.
+/// A native dialog with static rich text and optional navigation choices.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[sand_macros::api(
  registry = sand_api_contract, path = "sand::advanced::compiler::NoticeDialog", module = "sand::advanced::compiler",
- summary = "A native notice dialog with static rich text and a dismiss button.",
+ summary = "A native dialog with static rich text and optional navigation choices.",
  context = "Use Action::Dialog to display the resource for the executing player. Translated text resolves in the player's client language.",
- minecraft = "Lowers through the canonical Dialog builder to a minecraft:notice resource.",
+ minecraft = "Lowers through the canonical Dialog builder to a notice, confirmation, or multi-action resource.",
  use_when = ["Showing a tutorial or information panel"],
  avoid_when = ["Capturing form submissions or executing custom button actions"],
- fields(id = "Dialog identity.", title = "Static rich title.", body = "Ordered static text blocks.", button = "Optional dismiss label, defaulting to the localized Done label."),
+ fields(id = "Dialog identity.", title = "Static rich title.", body = "Ordered static text blocks.", button = "Optional notice dismiss label, defaulting to the localized Done label.", choices = "Ordered labels and optional dialog destinations.", confirmation = "Use native yes/no layout with exactly two choices."),
  example = "use sand::advanced::compiler::NoticeDialog;",
 )]
 pub struct NoticeDialog {
@@ -602,6 +602,13 @@ pub struct NoticeDialog {
     /// Optional dismiss label. An empty list uses the client's Done label.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub button: Vec<TextPart>,
+    /// Ordered labels and optional dialog destinations. A missing destination dismisses the dialog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<(Vec<TextPart>, Option<String>)>")]
+    pub choices: Vec<(Vec<TextPart>, Option<ResourceLocation>)>,
+    /// Use native yes/no layout with exactly two choices.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmation: bool,
 }
 
 /// A native dimension with an ordered stack of flat terrain layers.
@@ -886,8 +893,8 @@ pub struct EntityArchetypeDefinition {
  use_when = ["Projecting an archetype's State or defaults into native entity behavior"],
  avoid_when = ["Recording gameplay data referenced exclusively by Sand functions"],
  example = "use sand::advanced::compiler::ArchetypeBinding;",
- variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State.", Effect = "Apply an owned native effect.", Equipment = "Own a native equipment slot.", CurrentHealth = "Apply current native health when its State source changes."),
- variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component."), Effect(effect = "Native effect identity.", seconds = "Duration per refresh.", amplifier = "Zero-based effect amplifier.", when = "Optional boolean component field."), Equipment(slot = "Native equipment slot.", item = "Item identity.", when = "Optional boolean component field."), CurrentHealth(value = "Numeric field from a composed State component.")),
+ variants(Tag = "Own a native entity tag, optionally gated by State.", NativeFlag = "Set a stable native entity flag.", Attribute = "Drive a base attribute from numeric entity State.", AttributeModifier = "Own a named native attribute modifier driven by numeric entity State.", Effect = "Apply an owned native effect.", Equipment = "Own a native equipment slot.", CurrentHealth = "Apply current native health when its State source changes."),
+ variant_fields(Tag(name = "Name of the tag.", when = "Optional boolean field of a composed entity State."), NativeFlag(property = "Typed native flag.", value = "Value assigned at initialization."), Attribute(attribute = "Native attribute registry identity.", value = "Numeric field from a composed State component."), AttributeModifier(attribute = "Native attribute registry identity.", modifier = "Stable resource identity of the owned modifier.", operation = "Native addition or multiplication operation.", value = "Numeric field from a composed State component."), Effect(effect = "Native effect identity.", seconds = "Duration per refresh.", amplifier = "Zero-based effect amplifier.", when = "Optional boolean component field."), Equipment(slot = "Native equipment slot.", item = "Item identity.", when = "Optional boolean component field."), CurrentHealth(value = "Numeric field from a composed State component.")),
 )]
 pub enum ArchetypeBinding {
     /// Own a native entity tag, optionally gated by State.
@@ -905,10 +912,22 @@ pub enum ArchetypeBinding {
         /// Value assigned at initialization.
         value: bool,
     },
-    /// Reconcile a zombie base attribute from numeric entity State.
+    /// Reconcile a supported mob's base attribute from numeric entity State.
     Attribute {
         /// Native attribute registry identity.
         attribute: String,
+        /// Numeric field from a composed State component.
+        value: ScaledField,
+    },
+    /// Own a named native modifier driven by numeric entity State.
+    AttributeModifier {
+        /// Native attribute registry identity.
+        attribute: String,
+        /// Stable resource identity of the owned modifier.
+        #[schemars(with = "String")]
+        modifier: ResourceLocation,
+        /// Native addition or multiplication operation.
+        operation: String,
         /// Numeric field from a composed State component.
         value: ScaledField,
     },
@@ -996,6 +1015,18 @@ impl ArchetypeBinding {
                         "zombie" | "husk" | "drowned"
                     ))
         })
+    }
+
+    pub(in crate::compiler::program) fn native_modifier_operation(
+        operation: &str,
+    ) -> Option<sand_components::AttributeOperation> {
+        use sand_components::AttributeOperation::*;
+        match operation {
+            "add_value" => Some(AddValue),
+            "add_multiplied_base" => Some(AddMultipliedBase),
+            "add_multiplied_total" => Some(AddMultipliedTotal),
+            _ => None,
+        }
     }
 
     pub(in crate::compiler::program) fn valid_native_flag(property: EntityNbtProperty) -> bool {

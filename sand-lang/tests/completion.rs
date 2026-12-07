@@ -617,7 +617,10 @@ fn data_declarations_offer_only_remaining_valid_fields() {
         &["Marker"],
         &["Block::Stone"],
     );
-    exactly("dialog Notice {\n    |\n}", &["title", "body", "button"]);
+    exactly(
+        "dialog Notice {\n    |\n}",
+        &["title", "body", "button", "choices", "confirmation"],
+    );
     includes_excludes(
         "dialog Notice { title: \"Hello\" }\nfn f() { show_dialog(|); }",
         &["Notice"],

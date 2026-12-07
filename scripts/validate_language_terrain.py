@@ -17,10 +17,15 @@ class TerrainHarness(WorldGameplayHarness):
         self.check("TERRAIN_SKY", f"in {dimension} if block 0 48 0 minecraft:air")
         climate = "noise_terrain:climate_hills"
         self.load_test_chunk(climate)
-        self.check("CLIMATE_BIOME", f"in {climate} if biome 0 10 0 noise_terrain:quartz_grove")
+        self.check("CLIMATE_BIOME", f"in {climate} if biome 0 10 0 noise_terrain:layered_grove")
         self.check("CLIMATE_SURFACE", f"in {climate} if block 0 10 0 minecraft:gold_block")
         self.check("HEIGHT_SURFACE", f"in {climate} if block 0 20 0 minecraft:copper_block")
         self.check("SURFACE_FALLBACK", f"in {climate} if block 0 4 0 minecraft:quartz_block")
+        shelf = "noise_terrain:shelf"
+        self.load_test_chunk(shelf)
+        self.check("NOISE_ON_FLOOR", f"in {shelf} if block 0 21 0 minecraft:gold_block")
+        self.check("FLOOR_DEPTH", f"in {shelf} if block 0 19 0 minecraft:copper_block")
+        self.check("FLOOR_FALLBACK", f"in {shelf} if block 0 18 0 minecraft:quartz_block")
 
 
 def main():

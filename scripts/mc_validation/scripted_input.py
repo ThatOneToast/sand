@@ -1,4 +1,4 @@
-"""Opt-in, single-session-loop controls for the protocol-776 audit client.
+"""Opt-in, single-session-loop controls for the vanilla fixture client.
 
 The harness atomically replaces command.json, then waits for status.json's
 sent_id before issuing another command. This acknowledges bytes sent, never a
@@ -10,6 +10,11 @@ from pathlib import Path
 import struct
 import time
 import uuid
+
+if __package__:
+    from .protocols import profile_for_protocol
+else:
+    from protocols import profile_for_protocol
 
 MAX_COMMAND_BYTES = 4096
 MAX_COMMANDS = 32
@@ -40,8 +45,9 @@ def packet_varint(data, offset=0):
 
 class ScriptedInput:
     def __init__(self, directory, protocol):
-        if protocol != 776:
-            raise ValueError("scripted input supports protocol 776 only")
+        play = profile_for_protocol(protocol)["packets"]["play"]
+        self.received = play["clientbound"]
+        self.sent = play["serverbound"]
         self.directory = Path(directory)
         self.ready = False
         self.teleports = 0
@@ -70,11 +76,11 @@ class ScriptedInput:
         self.publish()
 
     def observe(self, packet_id, data):
-        if packet_id == 0x0c:  # ClientboundChunkBatchStartPacket: empty
+        if packet_id == self.received["chunk_batch_start"]:
             if data or self.chunk_batch_started:
                 raise ValueError("malformed or nested chunk batch start")
             self.chunk_batch_started = True
-        elif packet_id == 0x0b:  # ClientboundChunkBatchFinishedPacket: VarInt size
+        elif packet_id == self.received["chunk_batch_finished"]:
             count, offset = packet_varint(data)
             if not self.chunk_batch_started or offset != len(data) or not 1 <= count <= 1024:
                 raise ValueError("malformed or unmatched chunk batch finish")
@@ -82,8 +88,8 @@ class ScriptedInput:
             # ServerboundChunkBatchReceivedPacket: one float. Vanilla's initial
             # desiredChunksPerTick is 9; its accepted finite range is .01..64.
             # The session loop, never this observer, performs the actual write.
-            return 0x0b, struct.pack(">f", 9.0)
-        elif packet_id == 0x01:  # ClientboundAddEntityPacket
+            return self.sent["chunk_batch_received"], struct.pack(">f", 9.0)
+        elif packet_id == self.received["add_entity"]:
             entity_id, offset = packet_varint(data)
             if len(data) < offset + 16:
                 raise ValueError("truncated entity UUID")
@@ -95,7 +101,7 @@ class ScriptedInput:
                 raise ValueError("scripted entity tracking limit exceeded")
             self.entities[entity_uuid] = entity_id
             self.publish()
-        elif packet_id == 0x4d:  # ClientboundRemoveEntitiesPacket
+        elif packet_id == self.received["remove_entities"]:
             count, offset = packet_varint(data)
             if count > 1024:
                 raise ValueError("entity removal limit exceeded")
@@ -110,6 +116,7 @@ class ScriptedInput:
             self.publish()
 
     def poll(self, conn, write_varint):
+        """Return the position and rotation of any movement packet sent."""
         path = self.directory / "command.json"
         if not path.exists():
             return
@@ -127,24 +134,26 @@ class ScriptedInput:
             return  # Atomic mailbox still contains the acknowledged command.
         if sequence != self.sent_id + 1:
             raise ValueError("commands must be sequential")
-        deadline = command.get("deadline")
-        now = time.monotonic()
+        clock = "expires_unix" if "expires_unix" in command else "deadline"
+        deadline = command.get(clock)
+        now = time.time() if clock == "expires_unix" else time.monotonic()
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or not now < deadline <= now + MAX_DEADLINE_SECONDS:
             raise ValueError("command deadline expired or exceeds 30 seconds")
         if not self.ready:
             raise ValueError("client is not ready")
         action = command.get("action")
+        movement = None
         if action == "attack":
-            if set(command) != {"id", "deadline", "action", "uuid"}:
+            if set(command) != {"id", clock, "action", "uuid"}:
                 raise ValueError("invalid attack fields")
             if not isinstance(command["uuid"], str):
                 raise ValueError("target UUID must be a string")
             target = str(uuid.UUID(command["uuid"]))
             if target not in self.entities:
                 raise ValueError("target UUID is not currently tracked")
-            packet_id, payload = 0x01, write_varint(self.entities[target])
+            packet_id, payload = self.sent["attack"], write_varint(self.entities[target])
         elif action == "move_pos_rot":
-            if set(command) != {"id", "deadline", "action", "position"}:
+            if set(command) != {"id", clock, "action", "position"}:
                 raise ValueError("invalid movement fields")
             position = command["position"]
             if not isinstance(position, list) or len(position) != 5:
@@ -154,9 +163,11 @@ class ScriptedInput:
                    for value, limit in zip(position, limits)):
                 raise ValueError("invalid movement coordinates")
             # Harness only supports grounded movement, no horizontal collision.
-            packet_id, payload = 0x1f, struct.pack(">dddffB", *position, 1)
+            packet_id, payload = self.sent["move_player_pos_rot"], struct.pack(">dddffB", *position, 1)
+            movement = struct.unpack_from(">dddff", payload)
         else:
             raise ValueError("unsupported scripted action")
         conn.send_packet(packet_id, payload)
         self.sent_id = sequence
         self.publish()
+        return movement

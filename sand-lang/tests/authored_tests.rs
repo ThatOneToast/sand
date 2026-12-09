@@ -9,7 +9,7 @@ const SOURCE: &str = include_str!("fixtures/authored_tests.sand");
 fn production_omits_test_entries_and_test_builds_emit_wrappers() {
     let production = analyze_one(SOURCE);
     let prod_pack = compile(&production);
-    assert_eq!(production.tests.len(), 5);
+    assert_eq!(production.tests.len(), 8);
     assert_eq!(
         production.tests[2].setup.as_deref(),
         Some("test_probe:setup_reload")
@@ -17,6 +17,8 @@ fn production_omits_test_entries_and_test_builds_emit_wrappers() {
     assert!(production.tests[2].reload);
     assert_eq!(production.tests[3].players, 2);
     assert_eq!(production.tests[4].ticks, Some(2));
+    assert_eq!(production.tests[5].input[1].player, 2);
+    assert_eq!(production.tests[5].input[1].tick, 5);
     assert!(
         !prod_pack
             .resources
@@ -51,6 +53,10 @@ fn test_diagnostics_enforce_shape_context_and_runtime_isolation() {
         (
             "#[test(players = 0)] fn invalid() -> bool { return true; }",
             "test players must be in 1..=4",
+        ),
+        (
+            "#[test(players = 1, ticks = 2, input = [move_player(at = 2, player = 1, x = 0, y = 80, z = 0)])] fn invalid() -> bool { return true; }",
+            "a tick before the final test tick",
         ),
         (
             "#[test(setup = prepare)] fn invalid() -> bool { return true; } fn prepare(x: number) {}",

@@ -1,7 +1,7 @@
-"""Version-specific passive-client packet IDs extracted from official server jars.
+"""Version-specific fixture-client packet IDs extracted from official server jars.
 
 Regenerate JSON with extract_protocol_metadata.py; never derive a newer protocol
-by shifting older IDs. Active scripted controls retain their separate 776 guard.
+by shifting older IDs.
 """
 import json
 from pathlib import Path

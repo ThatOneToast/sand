@@ -11,6 +11,15 @@ dialog Welcome {
     button: "Continue",
 }
 dialog Plain { title: "Plain" }
+dialog Confirm {
+    title: "Go to the guide?",
+    confirmation: true,
+    choices: [{ label: "Go", open: Welcome }, { label: "Cancel" }],
+}
+dialog Index {
+    title: "Index",
+    choices: [{ label: "Confirm", open: Confirm }, { label: "External", open: "other_pack:guide" }, { label: "Close" }],
+}
 fn open() { show_dialog(Welcome); }
 fn close() { clear_dialog(); }
 "#;
@@ -24,14 +33,20 @@ fn close() { clear_dialog(); }
             .to_string()
             .contains("item.minecraft.written_book")
     );
-    assert!(
-        welcome["buttons"][0]["label"]
-            .to_string()
-            .contains("Continue")
-    );
+    assert!(welcome["action"]["label"].to_string().contains("Continue"));
     let plain: serde_json::Value =
         serde_json::from_slice(&pack.resources["data/notices/dialog/plain.json"]).unwrap();
-    assert_eq!(plain["buttons"][0]["label"]["translate"], "gui.done");
+    assert_eq!(plain["action"]["label"]["translate"], "gui.done");
+    let confirm: serde_json::Value =
+        serde_json::from_slice(&pack.resources["data/notices/dialog/confirm.json"]).unwrap();
+    assert_eq!(confirm["type"], "minecraft:confirmation");
+    assert_eq!(confirm["yes"]["action"]["dialog"], "notices:welcome");
+    assert!(confirm["no"].get("action").is_none());
+    let index: serde_json::Value =
+        serde_json::from_slice(&pack.resources["data/notices/dialog/index.json"]).unwrap();
+    assert_eq!(index["type"], "minecraft:multi_action");
+    assert_eq!(index["actions"][0]["action"]["dialog"], "notices:confirm");
+    assert_eq!(index["actions"][1]["action"]["dialog"], "other_pack:guide");
     assert!(function(&pack, "notices/function/open").contains("dialog show @s notices:welcome"));
     assert!(function(&pack, "notices/function/close").contains("dialog clear @s"));
 }
@@ -41,6 +56,9 @@ fn dialogs_validate_context_and_static_text() {
     for code in [
         r#"dialog Notice { title: "{player}" }"#,
         r#"dialog Notice { title: "Notice", body: "expected a list" }"#,
+        r#"dialog Notice { title: "Notice", confirmation: true, choices: [{ label: "Only one" }] }"#,
+        r#"dialog Notice { title: "Notice", choices: [{ label: "Go", open: Missing }] }"#,
+        r#"dialog Notice { title: "Notice", choices: [{ label: "Go", open: "other pack:guide" }] }"#,
         r#"dialog Notice { title: "Notice" } #[tick] fn f() { show_dialog(Notice); }"#,
         r#"#[tick] fn f() { clear_dialog(); }"#,
     ] {

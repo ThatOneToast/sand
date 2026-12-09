@@ -755,7 +755,7 @@ impl DialogAction {
             }
             Self::SuggestCommand(c) => json!({"type": "minecraft:suggest_command", "command": c}),
             Self::OpenUrl(u) => json!({"type": "minecraft:open_url", "url": u}),
-            Self::OpenDialog(d) => json!({"type": "minecraft:open_dialog", "dialog": d}),
+            Self::OpenDialog(d) => json!({"type": "minecraft:show_dialog", "dialog": d}),
             Self::Close => return None,
             Self::Callback(path) => {
                 let trigger_id = register_dialog_callback(path.clone());
@@ -955,13 +955,6 @@ impl DialogKind {
             Self::Notice => "minecraft:notice",
             Self::Confirmation => "minecraft:confirmation",
             Self::MultiAction => "minecraft:multi_action",
-        }
-    }
-
-    fn button_key(&self) -> &'static str {
-        match self {
-            Self::MultiAction => "actions",
-            Self::Notice | Self::Confirmation => "buttons",
         }
     }
 }
@@ -1277,15 +1270,34 @@ impl Dialog {
         if !self.body.is_empty() {
             v["body"] = json!(self.body.iter().map(|b| b.to_json()).collect::<Vec<_>>());
         }
-        if !self.buttons.is_empty() {
-            let key = self.kind.button_key();
-            v[key] = json!(self.buttons.iter().map(|b| b.to_json()).collect::<Vec<_>>());
+        match self.kind {
+            DialogKind::Notice => {
+                if let Some(button) = self.buttons.first() {
+                    v["action"] = button.to_json();
+                }
+            }
+            DialogKind::Confirmation => {
+                for (key, button) in ["yes", "no"].into_iter().zip(&self.buttons) {
+                    v[key] = button.to_json();
+                }
+            }
+            DialogKind::MultiAction if !self.buttons.is_empty() => {
+                v["actions"] = json!(
+                    self.buttons
+                        .iter()
+                        .map(DialogButton::to_json)
+                        .collect::<Vec<_>>()
+                );
+            }
+            DialogKind::MultiAction => {}
         }
         if self.pause {
             v["pause"] = json!(true);
         }
-        if self.external_title {
-            v["external_title"] = json!(true);
+        if self.external_title
+            && let Some(title) = &self.title
+        {
+            v["external_title"] = title.to_json();
         }
         v
     }
@@ -1423,12 +1435,17 @@ impl DatapackComponent for Dialog {
                 }
             }
             DialogKind::Notice | DialogKind::Confirmation => {
-                if self.buttons.is_empty() {
+                let count = if matches!(self.kind, DialogKind::Notice) {
+                    1
+                } else {
+                    2
+                };
+                if self.buttons.len() != count {
                     return Err(field_error(
                         "buttons",
                         format!(
-                            "{} dialogs require at least one button",
-                            self.kind.type_str()
+                            "{} dialogs require exactly {count} buttons",
+                            self.kind.type_str(),
                         ),
                     ));
                 }
@@ -1519,7 +1536,7 @@ mod tests {
         );
         assert_eq!(json["title"]["text"].as_str().unwrap(), "Welcome!");
         assert!(json["body"].is_array());
-        assert!(json["buttons"].is_array());
+        assert!(json["action"].is_object());
     }
 
     /// Escape hatch: `DialogAction::run_command` accepts any raw command string,
@@ -1704,11 +1721,12 @@ mod tests {
     #[test]
     fn pause_and_external_title() {
         let d = Dialog::notice(dialog_id("ex:test"))
+            .title("Public title")
             .pause(true)
             .external_title(true);
         let json = d.to_json();
         assert!(json["pause"].as_bool().unwrap());
-        assert!(json["external_title"].as_bool().unwrap());
+        assert_eq!(json["external_title"], json!({"text": "Public title"}));
     }
 
     #[test]

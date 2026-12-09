@@ -137,13 +137,14 @@ class MinimalClientTests(unittest.TestCase):
         result, _ = self.run_packets([(2, b""), (3, b""), (0x31, b"old login id"), (0x20, b"disconnect")], protocol=777)
         self.assertFalse(result)
 
-    def test_26_3_scripted_controls_stay_explicitly_unsupported_before_connecting(self):
+    def test_26_3_scripted_controls_select_native_wire_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             argv = ["client", "localhost", "25565", "777", "Probe", "--control-dir", directory]
-            with patch.object(client.sys, "argv", argv), patch.object(client, "Conn") as connect:
-                with self.assertRaisesRegex(ValueError, "776"):
-                    client.main()
-                connect.assert_not_called()
+            with patch.object(client.sys, "argv", argv), patch.object(client, "Conn"), patch.object(client, "run_session") as run:
+                client.main()
+                controls = run.call_args.kwargs["controls"]
+                self.assertEqual(controls.received["remove_entities"], 78)
+                self.assertEqual(controls.sent["move_player_pos_rot"], 31)
 
     def test_unsupported_protocol_is_rejected_before_connecting(self):
         with patch.object(client.sys, "argv", ["client", "localhost", "25565", "775", "Probe"]), patch.object(client, "Conn") as connect:
@@ -240,7 +241,7 @@ class ScriptedInputTests(unittest.TestCase):
         self.assertEqual(self.conn.sent, [])
 
     def test_bad_protocol_and_truncated_entity_packets_fail_closed(self):
-        with self.assertRaisesRegex(ValueError, "776"):
+        with self.assertRaisesRegex(ValueError, "supports Minecraft 26.2"):
             ScriptedInput(self.directory, 775)
         for packet_id, payload in ((1, b"\x80"), (1, b"\x01short"),
                                    (0x4d, b"\x01"), (0x4d, b"\x00extra")):
@@ -296,6 +297,27 @@ class ScriptedInputTests(unittest.TestCase):
             self.assertFalse(client.run_session(conn, "localhost", 25565, 776, "Probe", 10,
                                                 controls=self.controls))
         self.assertEqual(conn.sent[-4:], [(0, b"\x2a"), (0x2c, b""), (0x1c, challenge), (1, b"\xac\x02")])
+
+    def test_26_3_session_uses_scripted_movement_for_relative_teleport(self):
+        controls = ScriptedInput(self.directory, 777)
+        atomic_json(self.directory / "command.json", {
+            "id": 1, "deadline": time.monotonic() + 10,
+            "action": "move_pos_rot", "position": [5, 81, -2, -30, 10],
+        })
+        initial = b"\x01" + struct.pack(">ddddddffI", 0, 80, 0, 0, 0, 0, 0, 0, 0)
+        relative = b"\x02" + struct.pack(">ddddddffI", 1, 2, 3, 0, 0, 0, 5, -3, 0x1f)
+        conn = FakeConnection([(2, b""), (3, b""), (0x32, b""),
+                               (0x49, initial), (0x49, relative)])
+        conn.sock = object()
+        readable = ([conn.sock], [], [])
+        readiness = [readable] * 4 + [([], [], []), readable, readable]
+        with patch.object(client.select, "select", side_effect=readiness), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(client.run_session(conn, "localhost", 25565, 777, "Probe", 10,
+                                                controls=controls))
+        self.assertEqual(conn.sent[-2:], [
+            (31, struct.pack(">dddffB", 5, 81, -2, -30, 10, 1)),
+            (0, b"\x02" + struct.pack(">dddff", 6, 83, 1, -25, 7)),
+        ])
 
 
 if __name__ == "__main__":

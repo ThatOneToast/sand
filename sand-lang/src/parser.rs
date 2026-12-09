@@ -190,11 +190,17 @@ fn parameter(pair: P<'_>) -> Param {
         first
     });
     let first_type = pieces.next().expect("param type");
-    let borrowed = first_type.as_rule() == Rule::borrow_param;
+    let mut borrowed = first_type.as_rule() == Rule::borrow_param;
     let slice = first_type.as_rule() == Rule::slice_param;
     let ty = if slice {
         let span = span(&first_type);
-        let element = value_type(first_type.into_inner().next().expect("slice element type"));
+        let mut slice_type = first_type.into_inner();
+        let mut element = slice_type.next().expect("slice element type");
+        if element.as_rule() == Rule::mut_kw {
+            borrowed = true;
+            element = slice_type.next().expect("mutable slice element type");
+        }
+        let element = value_type(element);
         Type {
             span,
             kind: TypeKind::Applied {

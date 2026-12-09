@@ -21,7 +21,8 @@ const MAX_STRUCTURE_BYTES: usize = 8 * 1024 * 1024;
 const DEPENDENCY_MANIFEST: &str = "sand.dependencies.json";
 /// The offline lockfile written next to the host pack.
 pub const DEPENDENCY_LOCK: &str = "sand.dependencies.lock";
-const LIBRARY_ROOT: &str = "lib.sand";
+/// Entry file for a reusable local library.
+pub const LIBRARY_ROOT: &str = "lib.sand";
 const MAX_DEPENDENCIES: usize = 128;
 
 #[derive(Deserialize)]
@@ -114,6 +115,7 @@ pub struct Package {
     pub modules: Vec<ModuleData>,
     /// Syntax and module-loading diagnostics.
     pub diagnostics: Vec<Diagnostic>,
+    pub(crate) library_preview: bool,
     pub(crate) structure_assets: BTreeMap<String, Result<Vec<u8>, String>>,
 }
 
@@ -285,6 +287,7 @@ pub fn load_for_lock(root: &Path, files: &dyn FileProvider) -> Package {
             files: Vec::new(),
             modules: Vec::new(),
             diagnostics: Vec::new(),
+            library_preview: false,
             structure_assets: BTreeMap::new(),
         },
     };

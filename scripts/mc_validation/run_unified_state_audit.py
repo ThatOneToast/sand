@@ -471,29 +471,37 @@ def run_audit(args: argparse.Namespace, result: dict) -> int:
         migrated, migrated_out = score(attack_presence)
         check("component_migration_reaches_v2", migrated == 2, migrated_out)
 
-        command("execute as @e[tag=state_audit] run function unified_state:detach_attack")
-        attack_after, attack_after_out = score(attack_presence)
-        defense_after, defense_after_out = score(defense_presence)
-        external_after, external_after_out = score("audit_external")
-        check(
-            "independent_detach_preserves_other_component_and_external_data",
-            attack_after is None and defense_after == 1 and external_after == 41,
-            attack_after_out + defense_after_out + external_after_out,
-        )
-        if first_path and second_path:
-            command(
-                "execute as @e[tag=state_audit,limit=1] run function unified_state:detach_status"
-            )
-            detached_data = command(
-                f"data get storage rpg:state {first_path}",
-                f"data get storage rpg:state {second_path}",
-            )
+        # ArmoredZombie still owns Character and can provision missing components
+        # on the next tick. Inspect the explicit detaches before reconciliation.
+        frozen = command("tick freeze")
+        if "frozen" not in frozen.lower():
+            raise ValueError(f"could not freeze ticks for detach checks: {frozen}")
+        try:
+            command("execute as @e[tag=state_audit] run function unified_state:detach_attack")
+            attack_after, attack_after_out = score(attack_presence)
+            defense_after, defense_after_out = score(defense_presence)
+            external_after, external_after_out = score("audit_external")
             check(
-                "keyed_detach_removes_only_one_owner_component_path",
-                'note: "kept"' not in detached_data
-                and 'note: "clean"' in detached_data,
-                detached_data,
+                "independent_detach_preserves_other_component_and_external_data",
+                attack_after is None and defense_after == 1 and external_after == 41,
+                "\n".join((attack_after_out, defense_after_out, external_after_out)),
             )
+            if first_path and second_path:
+                command(
+                    "execute as @e[tag=state_audit,limit=1] run function unified_state:detach_status"
+                )
+                detached_data = command(
+                    f"data get storage rpg:state {first_path}",
+                    f"data get storage rpg:state {second_path}",
+                )
+                check(
+                    "keyed_detach_removes_only_one_owner_component_path",
+                    'note: "kept"' not in detached_data
+                    and 'note: "clean"' in detached_data,
+                    detached_data,
+                )
+        finally:
+            command("tick unfreeze")
         command("kill @e[tag=state_audit]", "kill @e[tag=state_audit_b]")
     except Exception as error:
         check("audit_completed", False, str(error))

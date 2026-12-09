@@ -345,6 +345,202 @@ impl Cx {
         Some(())
     }
 
+    pub(super) fn prepare_mutable_slice(
+        &mut self,
+        body: &mut BodyCx,
+        stage: &pc::FieldReference,
+        ty: Ty,
+        value: &Expr,
+        ops: &mut Vec<pc::Operation>,
+    ) -> Option<MutableSliceArgument> {
+        let file = body.file;
+        let span = value.span();
+        let at = |action| op_at(action, file, span);
+        let view = if let Some(local) = Self::local_of(body, value) {
+            body.used.insert(local);
+            self.references.push(Reference {
+                file,
+                span,
+                def: local,
+            });
+            if let Some(view) = body.borrowed_slices.get(&local) {
+                view.clone()
+            } else {
+                let bounds = [self.temp(body), self.temp(body)];
+                for (score, value) in [(bounds[0].clone(), 0), (bounds[1].clone(), i32::MAX)] {
+                    ops.push(at(pc::Action::ScoreSet { score, value }));
+                }
+                BorrowedSlice {
+                    source: local,
+                    bounds,
+                    mutable: matches!(
+                        self.defs[local.0].info,
+                        DefInfo::Local { mutable: true, .. }
+                    ),
+                }
+            }
+        } else {
+            let (local, [from, to], mutable) = self.borrowed_slice_parts(body, value)?;
+            let bounds = [self.temp(body), self.temp(body)];
+            self.emit(body, &bounds[0], Ty::Number, from, ops)?;
+            self.emit(body, &bounds[1], Ty::Number, to, ops)?;
+            let source = if let Some(parent) = body.borrowed_slices.get(&local).cloned() {
+                self.narrow_borrowed_view(body, &parent, &bounds, span, ops);
+                parent.source
+            } else {
+                local
+            };
+            BorrowedSlice {
+                source,
+                bounds,
+                mutable,
+            }
+        };
+        let source_ty = self.local_ty(view.source);
+        let array = self.array_shape(source_ty);
+        let Some(element) = array
+            .map(|(element, _)| element)
+            .or_else(|| self.list_element(source_ty))
+        else {
+            self.error(
+                "slice",
+                file,
+                span,
+                "a mutable slice argument requires a writable local vector or array",
+            );
+            return None;
+        };
+        if !view.mutable {
+            self.error(
+                "slice",
+                file,
+                span,
+                "a mutable slice argument requires a writable collection or view",
+            );
+            return None;
+        }
+        if !self.types_agree(file, span, self.list_element(ty)?, element) {
+            return None;
+        }
+        body.assigned.insert(view.source);
+        let source = self.local_ref(view.source);
+        let (first, _) = self.effective_borrowed_bounds(body, &view, span, ops);
+        let packed = if array.is_some() {
+            let packed = self.temp(body);
+            self.value_slots(&packed, ty);
+            self.pack_value(
+                body,
+                Self::data_reference(&packed),
+                &source,
+                source_ty,
+                span,
+                ops,
+            );
+            packed
+        } else {
+            source.clone()
+        };
+        self.copy_sequence_range(
+            body,
+            stage,
+            &packed,
+            (&view.bounds[0], &view.bounds[1]),
+            span,
+            ops,
+        );
+        Some(MutableSliceArgument {
+            source,
+            source_ty,
+            first,
+        })
+    }
+
+    pub(super) fn write_slice_argument(
+        &mut self,
+        body: &mut BodyCx,
+        argument: &MutableSliceArgument,
+        output: &pc::FieldReference,
+        span: Span,
+        ops: &mut Vec<pc::Operation>,
+    ) {
+        let depth = body.temp_depth;
+        let file = body.file;
+        let at = |action| op_at(action, file, span);
+        let index = self.temp(body);
+        let target_index = self.temp(body);
+        let count = self.temp(body);
+        // Repack the source array after resuming. Unmodified elements retain
+        // their values while the borrowed range is copied back.
+        let packed = if let Some((element, _)) = self.array_shape(argument.source_ty) {
+            let packed = self.temp(body);
+            let list_ty = self.list_type(body.module, element);
+            self.value_slots(&packed, list_ty);
+            self.pack_value(
+                body,
+                Self::data_reference(&packed),
+                &argument.source,
+                argument.source_ty,
+                span,
+                ops,
+            );
+            packed
+        } else {
+            argument.source.clone()
+        };
+        ops.extend([
+            at(pc::Action::DataRead {
+                score: count.clone(),
+                source: Self::data_reference(output),
+            }),
+            at(pc::Action::ScoreSet {
+                score: index.clone(),
+                value: 0,
+            }),
+            borrowed_score(
+                file,
+                span,
+                &target_index,
+                pc::ScoreOperator::Set,
+                pc::ScoreOperand::Field(argument.first.clone()),
+            ),
+            at(pc::Action::While {
+                condition: pc::Condition::Relation(pc::ScoreRelation {
+                    left: index.clone(),
+                    relation: pc::Relation::Lt,
+                    right: count,
+                }),
+                body: vec![
+                    at(pc::Action::DataModify {
+                        target: Self::stored_element(&packed, &target_index),
+                        operator: pc::DataModifyOperation::Set,
+                        source: pc::DataOperand::Reference {
+                            value: Self::stored_element(output, &index),
+                        },
+                    }),
+                    at(pc::Action::ScoreAdd {
+                        score: index,
+                        value: 1,
+                    }),
+                    at(pc::Action::ScoreAdd {
+                        score: target_index,
+                        value: 1,
+                    }),
+                ],
+            }),
+        ]);
+        if packed != argument.source {
+            self.unpack_value(
+                body,
+                &argument.source,
+                Self::data_reference(&packed),
+                argument.source_ty,
+                span,
+                ops,
+            );
+        }
+        body.temp_depth = depth;
+    }
+
     /// Handle size and element reads before ordinary owned value dispatch.
     pub(super) fn emit_borrowed_access(
         &mut self,
@@ -671,6 +867,18 @@ pub(super) struct ValueAddress {
     cells: Vec<AddressCell>,
     valid: Vec<pc::ScoreComparison>,
     possible: bool,
+}
+
+pub(super) struct MutableSliceArgument {
+    pub(super) source: pc::FieldReference,
+    source_ty: Ty,
+    first: pc::FieldReference,
+}
+
+impl MutableSliceArgument {
+    pub(super) fn overlaps(&self, address: &ValueAddress) -> bool {
+        self.source == address.root
+    }
 }
 
 enum BorrowProjection {

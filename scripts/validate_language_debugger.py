@@ -30,7 +30,7 @@ pub fn entity_run() {
     Journal.value = local;
 }
 pub fn run() { probe(41); }
-pub fn run_two() { probe(41); probe(52); }
+pub fn run_later() { probe(52); }
 fn echo(value: number) -> number {
     return value;
 }
@@ -180,8 +180,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 dap.request("configurationDone")
                 dap.response(attach)
                 self.send("function line_debug:run")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.wait_stop(dap, 5)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "41" for item in variables):
@@ -189,32 +188,47 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.wait_value(0)
                 dap.request("next", {"threadId": 1})
                 dap.event("continued")
-                dap.event("stopped")
-                self.assert_frame(dap, 6)
+                self.wait_stop(dap, 6)
                 self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
-                self.send("function line_debug:run_two")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.send("function line_debug:run")
+                first = self.wait_stop(dap, 5)
+                self.send("function line_debug:run_later")
+                second = self.wait_stop(dap, 5)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
-                values = set()
+                invocations = {}
                 for scope in scopes:
                     variables = dap.request("variables", {"variablesReference": scope["variablesReference"]})["variables"]
-                    values.update(item["value"] for item in variables if item["name"] == "local")
-                if values != {"41", "52"}:
-                    raise ValidationFailure("debug adapter", f"expected two server invocations, got {values}")
-                dap.request("continue", {"threadId": 1})
+                    invocations.update(
+                        (item["value"], scope["variablesReference"])
+                        for item in variables if item["name"] == "local"
+                    )
+                if invocations != {"41": first, "52": second} or first == second:
+                    raise ValidationFailure("debug adapter", f"expected two server invocations, got {invocations}")
+                thread_ids = {thread["id"] for thread in dap.request("threads")["threads"]}
+                if not set(invocations.values()).issubset(thread_ids):
+                    raise ValidationFailure("debug adapter", f"missing invocation threads: {thread_ids}")
+                dap.request("continue", {"threadId": invocations["41"], "singleThread": True})
+                self.wait_value(42)
+                remaining = dap.request("scopes", {"frameId": 1})["scopes"]
+                if [scope["variablesReference"] for scope in remaining] != [invocations["52"]]:
+                    raise ValidationFailure("debug adapter", f"unexpected remaining invocation: {remaining}")
+                dap.request("continue", {"threadId": invocations["52"], "singleThread": True})
                 self.wait_value(53)
                 self.send("function line_debug:reset")
                 self.wait_value(0)
                 self.send("function line_debug:run")
-                dap.event("stopped")
-                self.assert_frame(dap, 5)
+                self.wait_stop(dap, 5)
                 dap.request("stepIn", {"threadId": 1})
-                dap.event("stopped")
-                self.assert_frame(dap, 16)
+                invocation = self.wait_stop(dap, 16)
                 self.wait_value(0)
+                frames = dap.request("stackTrace", {"threadId": invocation})["stackFrames"]
+                if len(frames) != 2 or frames[1]["name"] != "probe" or frames[1]["line"] != 5:
+                    raise ValidationFailure("debug adapter", f"expected retained call site: {frames}")
+                dap.request("stepOut", {"threadId": invocation, "singleThread": True})
+                self.wait_stop(dap, 6)
+                self.wait_value(41)
                 dap.request("continue", {"threadId": 1})
                 self.wait_value(42)
                 self.send("function line_debug:reset")
@@ -225,18 +239,22 @@ class DebuggerHarness(WorldGameplayHarness):
                     "breakpoints": [{"line": 11}],
                 })
                 self.send('summon minecraft:marker 0 80 0 {Tags:["sand_debugger_probe"]}')
-                self.send("execute as @e[type=minecraft:marker,tag=sand_debugger_probe,limit=1] at @s run function line_debug:entity_run")
-                dap.event("stopped")
-                self.assert_frame(dap, 11)
-                time.sleep(0.25)
+                self.send('summon minecraft:marker 1 80 0 {Tags:["sand_debugger_probe"]}')
+                self.send("execute as @e[type=minecraft:marker,tag=sand_debugger_probe] at @s run function line_debug:entity_run")
+                first = self.wait_stop(dap, 11)
+                second = self.wait_stop(dap, 11)
                 scopes = dap.request("scopes", {"frameId": 1})["scopes"]
-                if not scopes:
-                    raise ValidationFailure("debug adapter", "expected an entity frame scope")
+                if first == second or {scope["variablesReference"] for scope in scopes} != {first, second}:
+                    raise ValidationFailure("debug adapter", f"expected two entity frame scopes, got {scopes}")
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "73" for item in variables):
                     raise ValidationFailure("debug adapter", f"expected entity local = 73, got {variables}")
                 self.wait_value(0)
-                dap.request("continue", {"threadId": 1})
+                dap.request("continue", {"threadId": scopes[0]["variablesReference"], "singleThread": True})
+                self.wait_value(73)
+                self.send("function line_debug:reset")
+                self.wait_value(0)
+                dap.request("continue", {"threadId": scopes[1]["variablesReference"], "singleThread": True})
                 self.wait_value(73)
                 dap.request("disconnect")
                 dap.event("terminated")
@@ -247,10 +265,12 @@ class DebuggerHarness(WorldGameplayHarness):
                     process.kill()
                     process.wait(timeout=5)
 
-    def assert_frame(self, dap, line):
-        frames = dap.request("stackTrace", {"threadId": 1})["stackFrames"]
-        if len(frames) != 1 or frames[0]["line"] != line or frames[0]["source"]["path"] != str(self.args.source):
-            raise ValidationFailure("debug adapter", f"expected {self.args.source}:{line}, got {frames}")
+    def wait_stop(self, dap, line):
+        thread = dap.event("stopped")["threadId"]
+        frames = dap.request("stackTrace", {"threadId": thread})["stackFrames"]
+        if not frames or frames[0]["line"] != line or frames[0]["source"]["path"] != str(self.args.source):
+            raise ValidationFailure("debug adapter", f"thread {thread}: expected {self.args.source}:{line}, got {frames}")
+        return thread
 
 
 def main():

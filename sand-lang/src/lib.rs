@@ -58,10 +58,12 @@ pub mod vanilla;
 
 pub use analysis::{
     Analysis, Context, DebugLine, Def, DefId, DefInfo, DefKind, FunctionType, Reference, TestCase,
-    Ty, analyze, analyze_debug, analyze_debug_files, analyze_tests,
+    TestInput, TestInputAction, Ty, analyze, analyze_debug, analyze_debug_files, analyze_tests,
 };
 pub use diagnostic::{Diagnostic, Severity};
-pub use package::{DEPENDENCY_LOCK, Package, ROOT_FILE, find_root, load, load_for_lock};
+pub use package::{
+    DEPENDENCY_LOCK, LIBRARY_ROOT, Package, ROOT_FILE, find_root, load, load_for_lock,
+};
 pub use source::{DiskFiles, FileId, FileProvider, LineIndex, OverlayFiles};
 
 use std::path::Path;
@@ -72,4 +74,13 @@ use std::path::Path;
 /// [`find_root`] to discover it from any source file in the package.
 pub fn analyze_path(root: &Path, files: &dyn FileProvider) -> Analysis {
     analyze(load(root, files))
+}
+
+/// Check a standalone library in a synthetic namespace for editor diagnostics.
+///
+/// Packs that import the library still determine its namespace and Minecraft target.
+pub fn analyze_library_path(root: &Path, files: &dyn FileProvider) -> Analysis {
+    let mut package = load(root, files);
+    package.library_preview = true;
+    analyze(package)
 }

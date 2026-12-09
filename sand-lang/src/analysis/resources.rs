@@ -1503,6 +1503,71 @@ impl Cx {
                 else {
                     return;
                 };
+                let confirmation = get("confirmation")
+                    .map(|field| self.data_bool(file, &field.value))
+                    .unwrap_or(Some(false));
+                let Some(confirmation) = confirmation else {
+                    return;
+                };
+                let choices = if let Some(field) = get("choices") {
+                    let DataValue::Array(entries, _) = &field.value else {
+                        self.error(
+                            "dialog",
+                            file,
+                            field.span,
+                            "expected an array of dialog choices",
+                        );
+                        return;
+                    };
+                    if entries.is_empty() || entries.len() > 16 || get("button").is_some() {
+                        self.error(
+                            "dialog",
+                            file,
+                            field.span,
+                            "use one to sixteen choices without a notice button",
+                        );
+                        return;
+                    }
+                    let choices = entries
+                        .iter()
+                        .map(|entry| {
+                            let fields = self.data_object_fields(
+                                file,
+                                entry,
+                                "dialog choice",
+                                &["label"],
+                                &["open"],
+                            )?;
+                            let label = self.data_text(module, file, fields.get("label")?)?;
+                            let destination = if let Some(value) = fields.get("open") {
+                                Some(self.data_worldgen_reference(
+                                    module,
+                                    file,
+                                    value,
+                                    DefKind::Dialog,
+                                )?)
+                            } else {
+                                None
+                            };
+                            Some((label, destination))
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    let Some(choices) = choices else {
+                        return;
+                    };
+                    choices
+                } else {
+                    Vec::new()
+                };
+                if confirmation && choices.len() != 2 {
+                    self.error(
+                        "dialog",
+                        file,
+                        data.name.span,
+                        "a confirmation needs exactly two choices",
+                    );
+                    return;
+                }
                 self.pointers.push((
                     module_id,
                     format!("/dialogs/{}", out.dialogs.len()),
@@ -1514,6 +1579,8 @@ impl Cx {
                     title,
                     body,
                     button,
+                    choices,
+                    confirmation,
                 });
             }
             DataKind::Advancement => {
@@ -2468,7 +2535,7 @@ impl Cx {
                     entry,
                     "archetype binding",
                     &[],
-                    &["entity_tag", "when", "native", "attribute", "value", "health", "effect", "seconds", "level", "equipment", "item"],
+                    &["entity_tag", "when", "native", "attribute", "value", "health", "effect", "seconds", "level", "equipment", "item", "modifier", "operation"],
                 )?;
                 let safe_fields = |allowed: &[&str]| fields.keys().all(|key| allowed.contains(key));
                 match (
@@ -2524,17 +2591,37 @@ impl Cx {
                             value: self.data_bool(file, value)?,
                         })
                     }
-                    (None, None, Some(attribute), None, None, None) if safe_fields(&["attribute", "value"]) => {
+                    (None, None, Some(attribute), None, None, None) if safe_fields(&["attribute", "value", "modifier", "operation"]) => {
                         let expr = self.data_expr(file, attribute, "an Attribute value")?;
                         let attribute = self.vanilla_value(module, file, expr, "Attribute")?;
                         let Some(value) = fields.get("value") else {
                             self.error("archetype", file, entry.span(), "an attribute binding needs a numeric State field as its `value`");
                             return None;
                         };
-                        Some(pc::ArchetypeBinding::Attribute {
-                            attribute,
-                            value: self.data_archetype_number(module, file, value)?,
-                        })
+                        let value = self.data_archetype_number(module, file, value)?;
+                        if let Some(modifier) = fields.get("modifier") {
+                            let modifier = self.data_named_resource(file, modifier, "modifier identity")?;
+                            let operation = if let Some(operation) = fields.get("operation") {
+                                let expr = self.data_expr(file, operation, "an attribute operation")?;
+                                let Expr::Path(path) = expr else {
+                                    self.error("archetype", file, operation.span(), "expected an attribute operation name");
+                                    return None;
+                                };
+                                if path.segments.len() != 1 {
+                                    self.error("archetype", file, operation.span(), "expected an unqualified attribute operation name");
+                                    return None;
+                                }
+                                path.last().name.clone()
+                            } else {
+                                "add_value".into()
+                            };
+                            Some(pc::ArchetypeBinding::AttributeModifier { attribute, modifier, operation, value })
+                        } else if let Some(operation) = fields.get("operation") {
+                            self.error("archetype", file, operation.span(), "an attribute operation needs a named modifier");
+                            None
+                        } else {
+                            Some(pc::ArchetypeBinding::Attribute { attribute, value })
+                        }
                     }
                     (None, None, None, None, None, Some(health)) if safe_fields(&["health"]) => {
                         Some(pc::ArchetypeBinding::CurrentHealth {
@@ -4388,7 +4475,7 @@ impl Cx {
                     entry,
                     "surface override",
                     &["block"],
-                    &["biome", "min_y", "max_y"],
+                    &["biome", "min_y", "max_y", "floor_depth", "noise"],
                 )?;
                 let block =
                     self.data_feature_block_state(module, file, fields.get("block")?, None)?;
@@ -4420,11 +4507,46 @@ impl Cx {
                     );
                     return None;
                 }
+                let floor_depth = match fields.get("floor_depth") {
+                    Some(value) => Some(self.data_int(module, file, value, 0, 4064)? as u16),
+                    None => None,
+                };
+                let noise_threshold = if let Some(value) = fields.get("noise") {
+                    let noise = self.data_object_fields(
+                        file,
+                        value,
+                        "surface noise filter",
+                        &["source", "min", "max"],
+                        &[],
+                    )?;
+                    let source = self.data_worldgen_reference(
+                        module,
+                        file,
+                        noise.get("source")?,
+                        DefKind::Noise,
+                    )?;
+                    let min = self.data_number(module, file, noise.get("min")?)?;
+                    let max = self.data_number(module, file, noise.get("max")?)?;
+                    if min > max {
+                        self.error(
+                            "terrain",
+                            file,
+                            value.span(),
+                            "surface noise min must not exceed max",
+                        );
+                        return None;
+                    }
+                    Some((source.into(), min, max))
+                } else {
+                    None
+                };
                 Some(sand::component::TerrainSurface {
                     block,
                     biome,
                     min_y,
                     max_y,
+                    floor_depth,
+                    noise_threshold,
                 })
             })
             .collect()

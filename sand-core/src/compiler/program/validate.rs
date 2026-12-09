@@ -1717,7 +1717,7 @@ pub(super) fn validate(
                                         .any(|field| field.name == reference.field && !field.timer)
                             })
                 };
-                let zombie = archetype.entity.to_string() == "minecraft:zombie";
+                let living = ArchetypeBinding::native_living_mob(&archetype.entity);
                 match binding {
                     ArchetypeBinding::Tag { name, when } => {
                         if !ArchetypeBinding::valid_tag(name) {
@@ -1740,11 +1740,19 @@ pub(super) fn validate(
                             );
                         }
                     }
-                    ArchetypeBinding::Attribute { attribute, value } => {
-                        if !zombie || ArchetypeBinding::zombie_attribute(attribute).is_none() {
+                    ArchetypeBinding::Attribute { attribute, value }
+                    | ArchetypeBinding::AttributeModifier {
+                        attribute, value, ..
+                    } => {
+                        if ArchetypeBinding::native_attribute(&archetype.entity, attribute)
+                            .is_none()
+                        {
                             push(
                                 format!("{pointer}/attribute"),
-                                "attribute bindings support MaxHealth, MovementSpeed, AttackDamage and Armor on zombies".into(),
+                                format!(
+                                    "attribute binding `{attribute}` is unsupported on `{}`",
+                                    archetype.entity
+                                ),
                             );
                         }
                         if !composed_score(&value.score) {
@@ -1756,12 +1764,22 @@ pub(super) fn validate(
                                 "attribute scale must be 1 for number or 1000 for float".into(),
                             );
                         }
+                        if let ArchetypeBinding::AttributeModifier { operation, .. } = binding
+                            && ArchetypeBinding::native_modifier_operation(operation).is_none()
+                        {
+                            push(
+                                format!("{pointer}/operation"),
+                                "expected add_value, add_multiplied_base, or add_multiplied_total"
+                                    .into(),
+                            );
+                        }
                     }
                     ArchetypeBinding::CurrentHealth { value } => {
-                        if !zombie {
+                        if !living {
                             push(
                                 format!("{pointer}/value"),
-                                "current health bindings require a zombie archetype".into(),
+                                "current health bindings require a supported living mob archetype"
+                                    .into(),
                             );
                         }
                         if !composed_score(&value.score) {
@@ -1785,10 +1803,10 @@ pub(super) fn validate(
                         when,
                         ..
                     } => {
-                        if !zombie {
+                        if !living {
                             push(
                                 format!("{pointer}/effect"),
-                                "effect bindings currently require a zombie archetype".into(),
+                                "effect bindings require a supported living mob archetype".into(),
                             );
                         }
                         if !syntax_id(effect) || !available(effect, "minecraft:mob_effect") {
@@ -1808,10 +1826,10 @@ pub(super) fn validate(
                         }
                     }
                     ArchetypeBinding::Equipment { slot, item, when } => {
-                        if !zombie || *slot == sand_components::EquipmentSlot::Body {
+                        if !ArchetypeBinding::native_equipment(&archetype.entity, *slot) {
                             push(
                                 format!("{pointer}/slot"),
-                                "equipment bindings require a zombie equipment slot".into(),
+                                format!("equipment slot is unsupported on `{}`", archetype.entity),
                             );
                         }
                         if !item_id(item) {
@@ -2247,6 +2265,12 @@ pub(super) fn validate(
                     format!("duplicate dialog `{}`", dialog.id),
                 );
             }
+            if dialog.choices.len() > 16
+                || (dialog.confirmation && dialog.choices.len() != 2)
+                || (!dialog.choices.is_empty() && !dialog.button.is_empty())
+            {
+                push(format!("{ptr}/choices"), "a confirmation needs two choices, and a multi-action dialog needs one to sixteen choices without a notice button".into());
+            }
             let text_blocks = std::iter::once(("title".to_owned(), &dialog.title))
                 .chain(
                     dialog
@@ -2255,7 +2279,14 @@ pub(super) fn validate(
                         .enumerate()
                         .map(|(i, text)| (format!("body/{i}"), text)),
                 )
-                .chain(std::iter::once(("button".to_owned(), &dialog.button)));
+                .chain(std::iter::once(("button".to_owned(), &dialog.button)))
+                .chain(
+                    dialog
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (label, _))| (format!("choices/{i}/0"), label)),
+                );
             for (field, text) in text_blocks {
                 if let Some(error) = static_text_error(text, None) {
                     push(format!("{ptr}/{field}"), error);

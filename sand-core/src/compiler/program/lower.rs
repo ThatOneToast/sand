@@ -1507,11 +1507,30 @@ fn notice_dialog_component(
     source: &NoticeDialog,
     holders: &BTreeMap<String, sand_commands::ScoreHolder>,
 ) -> sand_components::Dialog {
-    use sand_components::{Dialog, DialogBody, DialogButton, DialogId};
-    let mut dialog = Dialog::notice(DialogId::custom(source.id.clone()))
-        .title(static_text_component(&source.title, holders));
+    use sand_components::{Dialog, DialogAction, DialogBody, DialogButton, DialogId};
+    let id = DialogId::custom(source.id.clone());
+    let mut dialog = if source.confirmation {
+        Dialog::confirmation(id)
+    } else if source.choices.is_empty() {
+        Dialog::notice(id)
+    } else {
+        Dialog::multi_action(id)
+    }
+    .title(static_text_component(&source.title, holders));
     for text in &source.body {
         dialog = dialog.body(DialogBody::text(static_text_component(text, holders)));
+    }
+    if !source.choices.is_empty() {
+        for (label, destination) in &source.choices {
+            let mut button = DialogButton::new(static_text_component(label, holders));
+            if let Some(destination) = destination {
+                button = button.action(DialogAction::open_dialog(DialogId::custom(
+                    destination.clone(),
+                )));
+            }
+            dialog = dialog.button(button);
+        }
+        return dialog;
     }
     let button = if source.button.is_empty() {
         sand_commands::TextComponent::translate("gui.done")
@@ -2668,8 +2687,11 @@ impl Lower<'_> {
                             }
                             ArchetypeBinding::Attribute { attribute, value } => {
                                 ArchetypeProperty::PortableAttribute {
-                                    attribute: ArchetypeBinding::zombie_attribute(attribute)
-                                        .expect("validated zombie attribute"),
+                                    attribute: ArchetypeBinding::native_attribute(
+                                        &source.entity,
+                                        attribute,
+                                    )
+                                    .expect("validated native attribute"),
                                     objective: state_objective(
                                         &value.score.state.to_string(),
                                         &value.score.field,
@@ -2677,6 +2699,26 @@ impl Lower<'_> {
                                     scale: value.scale,
                                 }
                             }
+                            ArchetypeBinding::AttributeModifier {
+                                attribute,
+                                modifier,
+                                operation,
+                                value,
+                            } => ArchetypeProperty::PortableAttributeModifier {
+                                attribute: ArchetypeBinding::native_attribute(
+                                    &source.entity,
+                                    attribute,
+                                )
+                                .expect("validated modifier attribute"),
+                                modifier: modifier.clone(),
+                                operation: ArchetypeBinding::native_modifier_operation(operation)
+                                    .expect("validated modifier operation"),
+                                objective: state_objective(
+                                    &value.score.state.to_string(),
+                                    &value.score.field,
+                                ),
+                                scale: value.scale,
+                            },
                             ArchetypeBinding::CurrentHealth { value } => {
                                 ArchetypeProperty::PortableCurrentHealth {
                                     objective: state_objective(

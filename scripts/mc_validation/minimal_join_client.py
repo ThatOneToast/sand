@@ -127,7 +127,7 @@ def teleport_reply(data, protocol, previous):
     Protocol 777 adds absolute xyz/yaw/pitch to the reply. Its clientbound packet
     contains xyz, velocity xyz, yaw/pitch and a four-byte Relative bitmask. The
     position/rotation addition and pitch clamp follow PositionMoveRotation's
-    calculateAbsolute bytecode. Passive sessions only change position here.
+    calculateAbsolute bytecode.
     """
     teleport_id, offset = read_varint_bytes(data, 0)
     if protocol == 776:
@@ -217,7 +217,9 @@ def run_session(conn, host, port, protocol_version, username, run_seconds, on_jo
                 # socket timeout merely to poll the local control mailbox.
                 readable, _, _ = select.select([conn.sock], [], [], 0.05)
                 if not readable:
-                    controls.poll(conn, write_varint)
+                    movement = controls.poll(conn, write_varint)
+                    if movement is not None:
+                        position = movement
                     continue
             pid, data = conn.recv_packet(timeout=min(8, max(0.001, deadline - time.monotonic())))
         except socket.timeout:

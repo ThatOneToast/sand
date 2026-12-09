@@ -58,7 +58,7 @@
     },
     {
       "additionalProperties": false,
-      "description": "Reconcile a zombie base attribute from numeric entity State.",
+      "description": "Reconcile a supported mob's base attribute from numeric entity State.",
       "properties": {
         "attribute": {
           "description": "Native attribute registry identity.",
@@ -76,6 +76,40 @@
       "required": [
         "kind",
         "attribute",
+        "value"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Own a named native modifier driven by numeric entity State.",
+      "properties": {
+        "attribute": {
+          "description": "Native attribute registry identity.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "attribute_modifier",
+          "type": "string"
+        },
+        "modifier": {
+          "description": "Stable resource identity of the owned modifier.",
+          "type": "string"
+        },
+        "operation": {
+          "description": "Native addition or multiplication operation.",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "defs-ScaledField.schema.json",
+          "description": "Numeric field from a composed State component."
+        }
+      },
+      "required": [
+        "kind",
+        "attribute",
+        "modifier",
+        "operation",
         "value"
       ],
       "type": "object"

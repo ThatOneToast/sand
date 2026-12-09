@@ -359,10 +359,52 @@ impl Cx {
             stmts: Vec::new(),
             span,
         };
+        let sequence = pc::FieldReference {
+            state: score.state.clone(),
+            field: "__invocation_sequence".into(),
+        };
+        let invocation = self.slot(format!("{}_debug_invocation", body.slot));
+        self.value_slots(&invocation, Ty::Number);
+        let at = |action| op_at(action, file, span);
+        ops.push(at(pc::Action::Branch {
+            condition: pc::Condition::Range(pc::ScoreComparison {
+                score: score.clone(),
+                min: Some(1),
+                max: Some(1),
+            }),
+            then: vec![
+                at(pc::Action::ScoreAdd {
+                    score: sequence.clone(),
+                    value: 1,
+                }),
+                at(pc::Action::Branch {
+                    condition: pc::Condition::Range(pc::ScoreComparison {
+                        score: sequence.clone(),
+                        min: None,
+                        max: Some(0),
+                    }),
+                    then: vec![at(pc::Action::ScoreSet {
+                        score: sequence.clone(),
+                        value: 1,
+                    })],
+                    otherwise: Vec::new(),
+                }),
+                at(pc::Action::ScoreOperation {
+                    score: invocation.clone(),
+                    operator: pc::ScoreOperator::Set,
+                    operand: pc::ScoreOperand::Field(sequence),
+                }),
+            ],
+            otherwise: vec![at(pc::Action::ScoreSet {
+                score: invocation.clone(),
+                value: 0,
+            })],
+        }));
         self.lower_repeat(
             body,
             super::statements::Repeat::Breakpoint {
                 score,
+                invocation,
                 server,
                 group: format!("breakpoint_{label}"),
             },
@@ -580,6 +622,7 @@ pub(super) fn join_wait_paths(
         functions: Vec::new(),
         composition,
         retained: Vec::new(),
+        callers: Vec::new(),
         remaining,
         exhausted: false,
     };
@@ -594,6 +637,7 @@ struct WaitJoins<'a> {
     functions: Vec<pc::Function>,
     composition: &'a Composition,
     retained: Vec<pc::FieldReference>,
+    callers: Vec<serde_json::Value>,
     remaining: &'a mut usize,
     exhausted: bool,
 }
@@ -634,9 +678,11 @@ impl WaitJoins<'_> {
             };
             let outer = std::mem::replace(&mut self.context, context);
             let retained = std::mem::take(&mut self.retained);
+            let callers = std::mem::take(&mut self.callers);
             self.rewrite_nested_frames(body);
             self.rewrite(body, None);
             self.retained = retained;
+            self.callers = callers;
             self.context = outer;
         }
     }
@@ -654,7 +700,21 @@ impl WaitJoins<'_> {
         let mut suffix: Vec<_> = fallthrough.into_iter().collect();
         for mut operation in std::mem::take(operations).into_iter().rev() {
             match &mut operation.action {
-                pc::Action::Suspend { body, fields, .. } => {
+                pc::Action::Suspend {
+                    body,
+                    fields,
+                    group,
+                    ..
+                } => {
+                    if group
+                        .as_deref()
+                        .is_some_and(|group| group.starts_with("breakpoint_"))
+                        && !self.callers.is_empty()
+                        && let Some(origin) = operation.origin.as_mut()
+                    {
+                        origin["debug_callers"] =
+                            serde_json::Value::Array(self.callers.iter().rev().cloned().collect());
+                    }
                     for field in &self.retained {
                         if !fields.contains(field) {
                             fields.push(field.clone());
@@ -720,9 +780,12 @@ impl WaitJoins<'_> {
         Self::complete_returns(&mut body, &completion);
         let retained = self.retained.len();
         self.retained.extend_from_slice(&call.fields);
+        let callers = self.callers.len();
+        self.callers.extend(origin.clone());
         self.rewrite_nested_frames(&mut body);
         self.rewrite(&mut body, Some(completion));
         self.retained.truncate(retained);
+        self.callers.truncate(callers);
         let entry = self.outline(body);
         self.call(entry, origin)
     }

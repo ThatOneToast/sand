@@ -14,6 +14,16 @@
       "$ref": "defs-BlockState.schema.json",
       "description": "Replacement terrain material."
     },
+    "floor_depth": {
+      "description": "Inclusive depth beneath a solid floor surface. Zero selects the floor block.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "max_y": {
       "description": "Inclusive maximum absolute Y.",
       "format": "int32",
@@ -27,6 +37,28 @@
       "format": "int32",
       "type": [
         "integer",
+        "null"
+      ]
+    },
+    "noise_threshold": {
+      "description": "Two-dimensional noise identity and inclusive minimum and maximum sample values.",
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        }
+      ],
+      "type": [
+        "array",
         "null"
       ]
     }

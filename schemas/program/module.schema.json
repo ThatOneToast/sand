@@ -2293,7 +2293,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Reconcile a zombie base attribute from numeric entity State.",
+          "description": "Reconcile a supported mob's base attribute from numeric entity State.",
           "properties": {
             "attribute": {
               "description": "Native attribute registry identity.",
@@ -2311,6 +2311,40 @@
           "required": [
             "kind",
             "attribute",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Own a named native modifier driven by numeric entity State.",
+          "properties": {
+            "attribute": {
+              "description": "Native attribute registry identity.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "attribute_modifier",
+              "type": "string"
+            },
+            "modifier": {
+              "description": "Stable resource identity of the owned modifier.",
+              "type": "string"
+            },
+            "operation": {
+              "description": "Native addition or multiplication operation.",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/ScaledField",
+              "description": "Numeric field from a composed State component."
+            }
+          },
+          "required": [
+            "kind",
+            "attribute",
+            "modifier",
+            "operation",
             "value"
           ],
           "type": "object"
@@ -6841,7 +6875,7 @@
     },
     "NoticeDialog": {
       "additionalProperties": false,
-      "description": "A native notice dialog with static rich text and a dismiss button.",
+      "description": "A native dialog with static rich text and optional navigation choices.",
       "properties": {
         "body": {
           "description": "Ordered static text blocks.",
@@ -6859,6 +6893,33 @@
             "$ref": "#/$defs/TextPart"
           },
           "type": "array"
+        },
+        "choices": {
+          "description": "Ordered labels and optional dialog destinations. A missing destination dismisses the dialog.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "items": {
+                  "$ref": "#/$defs/TextPart"
+                },
+                "type": "array"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "confirmation": {
+          "description": "Use native yes/no layout with exactly two choices.",
+          "type": "boolean"
         },
         "id": {
           "description": "Dialog identity.",
@@ -9283,6 +9344,16 @@
           "$ref": "#/$defs/BlockState",
           "description": "Replacement terrain material."
         },
+        "floor_depth": {
+          "description": "Inclusive depth beneath a solid floor surface. Zero selects the floor block.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "max_y": {
           "description": "Inclusive maximum absolute Y.",
           "format": "int32",
@@ -9296,6 +9367,28 @@
           "format": "int32",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "noise_threshold": {
+          "description": "Two-dimensional noise identity and inclusive minimum and maximum sample values.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "double",
+              "type": "number"
+            },
+            {
+              "format": "double",
+              "type": "number"
+            }
+          ],
+          "type": [
+            "array",
             "null"
           ]
         }

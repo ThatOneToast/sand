@@ -22,6 +22,9 @@ class ArchetypeHarness(WorldGameplayHarness):
 
     def run_client(self):
         self.load_test_chunk("minecraft:overworld")
+        # Keep native health changes limited to those the test triggers.
+        self.send("gamerule minecraft:advance_time false")
+        self.send("time set midnight")
         for name, x in [("binding_a", 0), ("binding_b", 2)]:
             self.send(f'summon minecraft:armor_stand {x} 120 0 {{Tags:["{name}"],NoGravity:0b}}')
             self.send(f"execute as @e[tag={name},limit=1] run function archetype_bindings:attach")
@@ -40,7 +43,7 @@ class ArchetypeHarness(WorldGameplayHarness):
         self.check("OTHER_KEPT", "if data entity @e[tag=binding_b,limit=1] {NoGravity:1b}")
 
         for name, x in [("guard_a", 0), ("guard_b", 2)]:
-            self.send(f'summon minecraft:zombie {x} 120 0 {{Tags:["{name}"],NoAI:1b}}')
+            self.send(f'summon minecraft:zombie {x} 120 0 {{Tags:["{name}"],NoAI:1b,NoGravity:1b}}')
             self.send(f"execute as @e[tag={name},limit=1] run function archetype_bindings:attach_guard")
         self.send("scoreboard objectives add archetype_probe dummy")
         self.send("execute as @e[tag=guard_a,limit=1] run function archetype_bindings:upgrade_guard")
@@ -84,6 +87,25 @@ class ArchetypeHarness(WorldGameplayHarness):
         self.send(f"execute as {guard_a} run function archetype_bindings:release_guard")
         self.check("GUARD_EQUIPMENT_RELEASED", f"unless items entity {guard_a} armor.head *")
         self.check("GUARD_EFFECT_RELEASED", f'unless data entity {guard_a} active_effects[{{id:"minecraft:speed"}}]')
+        for kind, tag, attach in [("skeleton", "archer", "attach_archer"), ("pig", "herd", "attach_herd")]:
+            target = f"@e[tag={tag},limit=1]"
+            self.send(f'summon minecraft:{kind} 4 120 0 {{Tags:["{tag}"],NoAI:1b,NoGravity:1b}}')
+            self.send(f"execute as {target} run function archetype_bindings:{attach}")
+            self.eventually(f"{tag.upper()}_HEALTH", f"if data entity {target} {{Health:12.5f}}")
+            self.check(f"{tag.upper()}_EFFECT", f'if data entity {target} active_effects[{{id:"minecraft:speed"}}]')
+        archer = "@e[tag=archer,limit=1]"
+        self.check("ARCHER_HELMET", f"if items entity {archer} armor.head minecraft:iron_helmet")
+        speed = f"attribute {archer} minecraft:movement_speed modifier value get archetype_bindings:test_speed"
+        self.send(f"execute store result score #modifier archetype_probe run {speed} 1000")
+        self.check("ARCHER_MODIFIER", "if score #modifier archetype_probe matches 125")
+        self.send(f"execute as {archer} run function archetype_bindings:upgrade_guard")
+        time.sleep(0.2)
+        self.send(f"execute store result score #modifier archetype_probe run {speed} 1000")
+        self.check("ARCHER_MODIFIER_REFRESHED", "if score #modifier archetype_probe matches 250")
+        self.send(f"execute as {archer} run function archetype_bindings:release_archer")
+        self.check("ARCHER_HELMET_RELEASED", f"unless items entity {archer} armor.head *")
+        self.send(f"execute store success score #modifier archetype_probe run {speed}")
+        self.check("ARCHER_MODIFIER_RELEASED", "if score #modifier archetype_probe matches 0")
 
 
 def main():

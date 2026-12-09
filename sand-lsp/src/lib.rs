@@ -2,8 +2,8 @@
 //!
 //! The server speaks the Language Server Protocol over stdio and answers every
 //! request from a [`sand_lang::Analysis`] of the package that owns the file.
-//! A package is found by walking up from a file to the nearest `pack.sand`, so
-//! opening any module file analyses the whole pack, including unsaved buffers.
+//! Requests use the enclosing pack or library and include unsaved buffers.
+//! External modules use their host pack when it is available in the workspace.
 //!
 //! Supported features:
 //!
@@ -20,8 +20,8 @@
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lsp;
 use sand_lang::ide;
-use sand_lang::{Analysis, FileId, LineIndex, OverlayFiles, Severity, ast::Span};
-use std::collections::{HashMap, HashSet};
+use sand_lang::{Analysis, FileId, FileProvider, LineIndex, OverlayFiles, Severity, ast::Span};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -39,8 +39,9 @@ pub fn run_stdio() -> Result<()> {
 /// Run the server over an established connection; used by tests.
 pub fn run(connection: Connection) -> Result<()> {
     let capabilities = serde_json::to_value(server_capabilities())?;
-    connection.initialize(capabilities)?;
-    let mut server = Server::default();
+    let params =
+        serde_json::from_value::<lsp::InitializeParams>(connection.initialize(capabilities)?)?;
+    let mut server = Server::with_workspace(params);
     for message in &connection.receiver {
         match message {
             Message::Request(request) => {
@@ -102,9 +103,27 @@ pub fn server_capabilities() -> lsp::ServerCapabilities {
 pub struct Server {
     open: HashMap<PathBuf, String>,
     published: HashMap<PathBuf, HashSet<PathBuf>>,
+    workspace_roots: BTreeSet<PathBuf>,
 }
 
 impl Server {
+    #[allow(deprecated)]
+    fn with_workspace(params: lsp::InitializeParams) -> Self {
+        let workspace_roots = params
+            .workspace_folders
+            .into_iter()
+            .flatten()
+            .map(|folder| folder.uri)
+            .chain(params.root_uri)
+            .filter_map(|uri| uri_to_path(&uri))
+            .map(|path| path.join(sand_lang::ROOT_FILE))
+            .collect();
+        Self {
+            workspace_roots,
+            ..Self::default()
+        }
+    }
+
     fn files(&self) -> OverlayFiles {
         let mut files = OverlayFiles::with_disk();
         files.overlay = self.open.clone();
@@ -115,9 +134,38 @@ impl Server {
     pub fn analysis_for(&self, path: &Path) -> (Analysis, Option<FileId>) {
         let files = self.files();
         let root = sand_lang::find_root(path, &files);
-        let analysis = sand_lang::analyze_path(&root, &files);
-        if let Some(file) = analysis.package.file_id(path) {
-            return (analysis, Some(file));
+        let hosts = self
+            .workspace_roots
+            .iter()
+            .cloned()
+            .chain(
+                self.open
+                    .keys()
+                    .map(|buffer| sand_lang::find_root(buffer, &files)),
+            )
+            .chain(self.published.keys().cloned())
+            .filter(|candidate| candidate != &root)
+            .collect::<BTreeSet<_>>();
+        for candidate in std::iter::once(root).chain(hosts) {
+            if candidate
+                .file_name()
+                .is_some_and(|name| name == sand_lang::ROOT_FILE)
+                && files.read(&candidate).is_some()
+            {
+                let package = sand_lang::load(&candidate, &files);
+                if let Some(file) = package.file_id(path) {
+                    return (sand_lang::analyze(package), Some(file));
+                }
+            }
+        }
+        for dir in path.ancestors().skip(1) {
+            let candidate = dir.join(sand_lang::LIBRARY_ROOT);
+            if files.read(&candidate).is_some() {
+                let analysis = sand_lang::analyze_library_path(&candidate, &files);
+                if let Some(file) = analysis.package.file_id(path) {
+                    return (analysis, Some(file));
+                }
+            }
         }
         // Not reachable from the package root (no `mod` declares it yet):
         // analyse the file on its own so it still gets diagnostics and hover.

@@ -323,6 +323,10 @@ jobs:
           python3 scripts/validate_language_events.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-events"
+          python3 scripts/validate_language.py \
+            --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
+            --wait-for-result --fixture sand-lang/tests/fixtures/mutable_slice_parameters.sand \
+            --output "target/vanilla-reload/${{ matrix.version }}/language-mutable-slice-parameters"
           python3 scripts/validate_language_collections.py \
             --binary target/debug/sand --jar "$SAND_SERVER_JAR" \
             --output "target/vanilla-reload/${{ matrix.version }}/language-collections-library"

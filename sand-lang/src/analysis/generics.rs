@@ -203,7 +203,11 @@ impl Cx {
         for (param, arg) in function.params.iter().zip(args) {
             if let ArgValue::Expr(value) = &arg.value {
                 let mut ty = self.type_of(body, value);
-                if param.slice && ty == Ty::BorrowedSlice {
+                if param.slice
+                    && let Some((element, _)) = self.array_shape(ty)
+                {
+                    ty = self.list_type(body.module, element);
+                } else if param.slice && ty == Ty::BorrowedSlice {
                     let element = self.borrowed_element(body, value).or_else(|| {
                         let Expr::Method { receiver, .. } = value else {
                             return None;

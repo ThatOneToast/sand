@@ -2465,6 +2465,11 @@ pub const ATTRIBUTES: &[(&str, &str, &str)] = &[
         "Dispatch once when every listed parent fired for this player in the current cycle.",
     ),
     (
+        "payload",
+        "#[payload(Event)]",
+        "Forward the typed payload of a required current-cycle parent of this event.",
+    ),
+    (
         "within",
         "#[within(Event, ticks = 20)]",
         "Require a recent event for this player in addition to the current-cycle occurrence clause.",
@@ -4386,7 +4391,7 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
         "title",
         FieldKind::Text,
         true,
-        "Text at the top of the notice dialog.",
+        "Text at the top of the dialog.",
         "\"${1:Notice}\"",
     ),
     f(
@@ -4404,6 +4409,22 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
         false,
         "Dismiss button label. The default is the client's localized Done.",
         "\"${1:Done}\"",
+    ),
+    f(
+        "dialog",
+        "choices",
+        FieldKind::ResourceId,
+        false,
+        "Buttons with static labels and optional dialog destinations.",
+        "[{ label: \"${1:Continue}\", open: ${2:NextDialog} }]",
+    ),
+    f(
+        "dialog",
+        "confirmation",
+        FieldKind::Bool,
+        false,
+        "Use the native confirmation layout with two choices.",
+        "true",
     ),
 ];
 
@@ -4568,7 +4589,7 @@ pub const DATA_KINDS: &[(&str, &str)] = &[
     ),
     (
         "dialog",
-        "`dialog Name { title: \"...\", body: [...] }` declares a native notice. Open it for the current player with `show_dialog(Name)`.",
+        "`dialog Name { title: \"...\", body: [...] }` declares a native notice. Add choices for navigation or confirmation. Open it for the current player with `show_dialog(Name)`.",
     ),
 ];
 

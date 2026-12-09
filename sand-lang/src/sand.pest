@@ -150,7 +150,7 @@ receiver = { (("&" ~ kw_mut?) | kw_mut)? ~ self_kw }
 params     = { param ~ ("," ~ param)* ~ ","? }
 param      = { mut_kw? ~ ident ~ ":" ~ (slice_param | borrow_param? ~ ty) }
 borrow_param = { "&" ~ kw_mut }
-slice_param = { "&" ~ "[" ~ ty ~ "]" }
+slice_param = { "&" ~ mut_kw? ~ "[" ~ ty ~ "]" }
 ret_ty     = { "->" ~ ty }
 
 flow_item  = { kw_flow ~ ident ~ kw_on ~ place ~ "{" ~ (transition | hook | bad_stmt)* ~ "}" }

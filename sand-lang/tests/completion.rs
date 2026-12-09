@@ -158,7 +158,14 @@ fn attributes_fit_what_they_are_attached_to() {
     exactly("#[|\nextern \"x:y\" fn ext();", &["player"]);
     exactly(
         "#[|\nevent Route;",
-        &["source", "after", "after_any", "after_all", "within"],
+        &[
+            "source",
+            "after",
+            "after_any",
+            "after_all",
+            "payload",
+            "within",
+        ],
     );
     exactly(
         "event Found;\n#[after(|)]\nevent Route;",
@@ -610,7 +617,10 @@ fn data_declarations_offer_only_remaining_valid_fields() {
         &["Marker"],
         &["Block::Stone"],
     );
-    exactly("dialog Notice {\n    |\n}", &["title", "body", "button"]);
+    exactly(
+        "dialog Notice {\n    |\n}",
+        &["title", "body", "button", "choices", "confirmation"],
+    );
     includes_excludes(
         "dialog Notice { title: \"Hello\" }\nfn f() { show_dialog(|); }",
         &["Notice"],

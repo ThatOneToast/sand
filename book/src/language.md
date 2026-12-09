@@ -1540,7 +1540,7 @@ Conditional tags refresh on loaded reconciliation ticks. The native flags
 Releasing the archetype removes its owned tags and restores the native defaults
 of its owned flags.
 
-Zombie, husk, drowned, skeleton, stray, bogged, pig, and cow archetypes
+Zombie, husk, drowned, skeleton, stray, bogged, pig, cow, sheep, and chicken archetypes
 can reconcile `Attribute::MaxHealth`, `Attribute::MovementSpeed`, and
 `Attribute::Armor` from numeric State fields. Zombie, husk, and drowned
 archetypes also support `Attribute::AttackDamage`.
@@ -2210,7 +2210,8 @@ chunks.
 
 An optional `surface` list overrides the material of solid terrain. The first
 entry whose filters match wins. Filters include biome, inclusive Y bounds,
-`floor_depth` below the top solid block, and a two-dimensional noise range.
+`floor_depth` below the top solid block, `ceiling_depth` above the underside
+of a solid ceiling, and a two-dimensional noise range.
 Positions without a matching entry use the terrain's `block`.
 
 ```rust,ignore

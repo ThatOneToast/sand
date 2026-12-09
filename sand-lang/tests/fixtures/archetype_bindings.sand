@@ -65,3 +65,26 @@ archetype Herd {
 pub fn attach_archer() { attach_archetype(Archer); }
 pub fn release_archer() { release_archetype(Archer); }
 pub fn attach_herd() { attach_archetype(Herd); }
+
+archetype Flock {
+    entity: Entity::Sheep,
+    components: [GuardStats],
+    bindings: [
+        { health: GuardStats.current },
+        { attribute: Attribute::MaxHealth, value: GuardStats.hearts },
+        { effect: Effect::Speed, seconds: 5 },
+    ],
+}
+
+archetype Brood {
+    entity: Entity::Chicken,
+    components: [GuardStats],
+    bindings: [
+        { health: GuardStats.current },
+        { attribute: Attribute::MaxHealth, value: GuardStats.hearts },
+        { effect: Effect::Speed, seconds: 5 },
+    ],
+}
+
+pub fn attach_flock() { attach_archetype(Flock); }
+pub fn attach_brood() { attach_archetype(Brood); }

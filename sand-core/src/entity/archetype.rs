@@ -1313,7 +1313,16 @@ pub(crate) fn supports_portable_living_properties(entity: &sand_components::Enti
     entity.namespace() == "minecraft"
         && matches!(
             entity.path(),
-            "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "bogged" | "pig" | "cow"
+            "zombie"
+                | "husk"
+                | "drowned"
+                | "skeleton"
+                | "stray"
+                | "bogged"
+                | "pig"
+                | "cow"
+                | "sheep"
+                | "chicken"
         )
 }
 

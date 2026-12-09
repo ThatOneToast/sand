@@ -4496,7 +4496,14 @@ impl Cx {
                     entry,
                     "surface override",
                     &["block"],
-                    &["biome", "min_y", "max_y", "floor_depth", "noise"],
+                    &[
+                        "biome",
+                        "min_y",
+                        "max_y",
+                        "floor_depth",
+                        "ceiling_depth",
+                        "noise",
+                    ],
                 )?;
                 let block =
                     self.data_feature_block_state(module, file, fields.get("block")?, None)?;
@@ -4529,6 +4536,10 @@ impl Cx {
                     return None;
                 }
                 let floor_depth = match fields.get("floor_depth") {
+                    Some(value) => Some(self.data_int(module, file, value, 0, 4064)? as u16),
+                    None => None,
+                };
+                let ceiling_depth = match fields.get("ceiling_depth") {
                     Some(value) => Some(self.data_int(module, file, value, 0, 4064)? as u16),
                     None => None,
                 };
@@ -4567,6 +4578,7 @@ impl Cx {
                     min_y,
                     max_y,
                     floor_depth,
+                    ceiling_depth,
                     noise_threshold,
                 })
             })

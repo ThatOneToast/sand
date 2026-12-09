@@ -980,7 +980,10 @@ impl ArchetypeBinding {
         slot: sand_components::EquipmentSlot,
     ) -> bool {
         Self::native_living_mob(entity)
-            && !matches!(entity.as_resource_location().path(), "pig" | "cow")
+            && matches!(
+                entity.as_resource_location().path(),
+                "zombie" | "husk" | "drowned" | "skeleton" | "stray" | "bogged"
+            )
             && matches!(
                 slot,
                 sand_components::EquipmentSlot::Mainhand

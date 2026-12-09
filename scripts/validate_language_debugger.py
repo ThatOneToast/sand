@@ -209,7 +209,10 @@ class DebuggerHarness(WorldGameplayHarness):
                 thread_ids = {thread["id"] for thread in dap.request("threads")["threads"]}
                 if not set(invocations.values()).issubset(thread_ids):
                     raise ValidationFailure("debug adapter", f"missing invocation threads: {thread_ids}")
-                dap.request("continue", {"threadId": invocations["41"], "singleThread": True})
+                dap.request("next", {"threadId": invocations["41"], "singleThread": True})
+                stepped = self.wait_stop(dap, 6)
+                self.wait_value(41)
+                dap.request("continue", {"threadId": stepped, "singleThread": True})
                 self.wait_value(42)
                 remaining = dap.request("scopes", {"frameId": 1})["scopes"]
                 if [scope["variablesReference"] for scope in remaining] != [invocations["52"]]:

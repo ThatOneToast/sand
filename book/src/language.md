@@ -628,9 +628,11 @@ environment. For example, save this as `.zed/debug.json`:
 ```
 
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
-paused invocations at that site. Step Over looks for the next instrumented line
-in the same source function. Step Into also arms instrumented lines in called
-functions. Step Out uses the retained source caller of a paused composed call.
+paused invocations at that site. Step Over looks for the selected invocation's
+next instrumented line in the same source function. Step Into also checks
+instrumented lines in called functions. Step Out uses the retained source caller
+of a paused composed call. The selected invocation keeps its step identity
+across waits, and an unrelated breakpoint hit does not finish that step.
 Recursive calls that would suspend their caller remain outside this
 continuation model.
 The adapter displays the source location of a
@@ -638,8 +640,9 @@ paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation
 has a stable thread and local scope while it is paused. Continue on an
 invocation thread releases just that invocation. Continue on the Sand datapack
-thread releases all currently paused invocations. The scopes keep showing their snapshots while
-Minecraft ticks.
+thread releases all currently paused invocations. The scopes keep showing their
+snapshots while Minecraft ticks. The adapter reports when an entity probe
+reaches its 16-invocation display limit in a dimension.
 
 Build with `sand lang build --break-file pack.sand` and pass
 `"breakFiles": ["pack.sand"]` in the Zed attach configuration to set

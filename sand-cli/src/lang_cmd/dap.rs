@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 const THREAD: u32 = 1;
+const ENTITY_SNAPSHOT_LIMIT: usize = 16;
 
 #[derive(Deserialize)]
 struct Request {
@@ -76,6 +77,7 @@ struct FrameProbe {
     query: String,
     variables: Vec<LocalProbe>,
     invocation: Option<usize>,
+    lineage: Option<usize>,
     callers: Vec<Caller>,
 }
 
@@ -94,6 +96,8 @@ struct Invocation {
     callers: Vec<Caller>,
     variables: Vec<Value>,
     release: String,
+    lineage: u32,
+    seed_lineage: Option<String>,
 }
 
 struct LocalProbe {
@@ -128,7 +132,9 @@ struct Session {
     releasing: BTreeSet<usize>,
     frames: Vec<Invocation>,
     dimensions: Vec<String>,
-    stepping: StepMode,
+    stepping: BTreeMap<u32, StepMode>,
+    pause_pending: bool,
+    snapshot_limit_hit: bool,
 }
 
 impl Session {
@@ -226,6 +232,10 @@ impl Session {
                         .frame_fields
                         .iter()
                         .position(|field| field.field.ends_with("_debug_invocation")),
+                    lineage: probe
+                        .frame_fields
+                        .iter()
+                        .position(|field| field.field == "__debug_lineage"),
                     callers: probe
                         .origin
                         .as_ref()
@@ -272,7 +282,9 @@ impl Session {
             releasing: BTreeSet::new(),
             frames: Vec::new(),
             dimensions,
-            stepping: StepMode::Idle,
+            stepping: BTreeMap::new(),
+            pause_pending: false,
+            snapshot_limit_hit: false,
         })
     }
 
@@ -315,12 +327,10 @@ impl Session {
         let mut desired = self.initial.clone();
         desired.extend(&self.selected);
         desired.extend(self.frames.iter().map(|frame| frame.site));
-        desired.extend(
-            self.sites
-                .iter()
-                .enumerate()
-                .filter_map(|(id, site)| self.stepping.includes(site).then_some(id)),
-        );
+        desired.extend(self.sites.iter().enumerate().filter_map(|(id, site)| {
+            (self.pause_pending || self.stepping.values().any(|step| step.includes(site)))
+                .then_some(id)
+        }));
         for id in &self.releasing {
             desired.remove(id);
         }
@@ -367,18 +377,26 @@ impl Session {
         }
         self.sync()?;
         let mut stops = Vec::new();
-        let mut finished_step = false;
+        let mut update_sites = false;
         for id in self.armed.clone() {
             if !self.pending(id)? {
                 continue;
             }
             let breakpoint = self.selected.contains(&id) || self.initial.contains(&id);
-            let step = self.stepping.includes(&self.sites[id]);
             for snapshot in self.snapshot_frames(id)? {
                 if self.frames.iter().any(|frame| frame.id == snapshot.id) {
                     continue;
                 }
-                finished_step |= breakpoint || step;
+                let step = self
+                    .stepping
+                    .get(&snapshot.lineage)
+                    .is_some_and(|mode| mode.includes(&self.sites[id]));
+                if !(breakpoint || step || self.pause_pending) {
+                    release_frame(&mut self.console, &snapshot.release)?;
+                    continue;
+                }
+                update_sites |= self.stepping.remove(&snapshot.lineage).is_some();
+                update_sites |= std::mem::take(&mut self.pause_pending);
                 stops.push(json!({
                     "reason": if step && !breakpoint { "step" } else { "breakpoint" },
                     "threadId": snapshot.id, "allThreadsStopped": false,
@@ -387,18 +405,18 @@ impl Session {
                 self.frames.push(snapshot);
             }
         }
-        if finished_step {
-            self.stepping = StepMode::Idle;
+        if update_sites {
             self.sync()?;
         }
         Ok(stops)
     }
 
-    fn resume(&mut self, stepping: StepMode) -> Result<()> {
+    fn resume(&mut self) -> Result<()> {
         self.releasing
             .extend(self.frames.iter().map(|frame| frame.site));
         self.frames.clear();
-        self.stepping = stepping;
+        self.stepping.clear();
+        self.pause_pending = false;
         self.sync()
     }
 
@@ -420,29 +438,26 @@ impl Session {
             {
                 for dimension in &self.dimensions {
                     let response = self.console.query(&format!(
-                        "execute in {dimension} as {selector},distance=0..,limit=16] run data get entity @s {path}"
+                        "execute in {dimension} as {selector},distance=0..,limit={ENTITY_SNAPSHOT_LIMIT}] run data get entity @s {path}"
                     ))?;
                     let mut remainder = response.as_str();
+                    let mut count = 0;
                     // RCON concatenates feedback from the selected entities.
                     while let Some((_, value)) = data_contents(remainder) {
                         let Some((fields, rest)) = snbt_entries(value, '{', '}') else {
                             break;
                         };
+                        count += 1;
                         if let Some(invocation) = frame.invocation(&fields) {
                             let (key, serial) = invocation;
-                            let release = format!(
-                                "execute in {dimension} as {selector},distance=0..,nbt={{data:{{sand_wait:{{{key}:{serial}}}}}}}] run data modify entity @s {path}.{key} set value 0"
+                            let target = format!(
+                                "execute in {dimension} as {selector},distance=0..,nbt={{data:{{sand_wait:{{{key}:{serial}}}}}}}] run data modify entity @s {path}"
                             );
-                            snapshots.push(Invocation {
-                                id: serial + 1,
-                                site: id,
-                                callers: frame.callers.clone(),
-                                variables: frame.variables(&fields),
-                                release,
-                            });
+                            snapshots.push(frame.snapshot(id, &fields, &target, &key, serial));
                         }
                         remainder = rest;
                     }
+                    self.snapshot_limit_hit |= count == ENTITY_SNAPSHOT_LIMIT;
                 }
             } else if let Some(queue) = frame.query.strip_suffix("[0].frame") {
                 let response = self.console.query(queue)?;
@@ -458,16 +473,10 @@ impl Session {
                             && let Some((fields, _)) = snbt_entries(value, '{', '}')
                             && let Some((key, serial)) = frame.invocation(&fields)
                         {
-                            let release = format!(
-                                "data modify storage {storage}[{{frame:{{{key}:{serial}}}}}].frame.{key} set value 0"
+                            let target = format!(
+                                "data modify storage {storage}[{{frame:{{{key}:{serial}}}}}].frame"
                             );
-                            snapshots.push(Invocation {
-                                id: serial + 1,
-                                site: id,
-                                callers: frame.callers.clone(),
-                                variables: frame.variables(&fields),
-                                release,
-                            });
+                            snapshots.push(frame.snapshot(id, &fields, &target, &key, serial));
                         }
                     }
                 }
@@ -524,15 +533,33 @@ impl Session {
             .iter()
             .find(|frame| u64::from(frame.id) == thread)
             .context("unknown stopped invocation")?;
-        let response = self.console.query(&frame.release)?;
-        ensure!(
-            response.contains("Modified"),
-            "could not release invocation: {response}"
-        );
-        self.frames.retain(|frame| u64::from(frame.id) != thread);
+        let id = frame.id;
+        let release = frame.release.clone();
         if !matches!(stepping, StepMode::Idle) {
-            self.stepping = stepping;
+            let seed = frame
+                .seed_lineage
+                .clone()
+                .context("rebuild the pack to enable invocation stepping")?;
+            self.stepping.insert(id - 1, stepping);
+            if let Err(error) = self.sync().and_then(|()| {
+                let response = self.console.query(&seed)?;
+                ensure!(
+                    response.contains("Modified"),
+                    "could not mark the stepping invocation: {response}"
+                );
+                Ok(())
+            }) {
+                self.stepping.remove(&(id - 1));
+                let _ = self.sync();
+                return Err(error);
+            }
         }
+        if let Err(error) = release_frame(&mut self.console, &release) {
+            self.stepping.remove(&(id - 1));
+            let _ = self.sync();
+            return Err(error);
+        }
+        self.frames.retain(|frame| frame.id != id);
         self.sync()?;
         Ok(json!({ "allThreadsContinued": false }))
     }
@@ -565,6 +592,15 @@ impl Session {
             .iter()
             .find(|frame| u64::from(frame.id) == thread)
     }
+}
+
+fn release_frame(console: &mut ConsoleSession, command: &str) -> Result<()> {
+    let response = console.query(command)?;
+    ensure!(
+        response.contains("Modified"),
+        "could not release invocation: {response}"
+    );
+    Ok(())
 }
 
 fn caller(analysis: &sand_lang::Analysis, origin: &Value) -> Option<Caller> {
@@ -657,15 +693,46 @@ fn snbt_entries(value: &str, open: char, close: char) -> Option<(Vec<&str>, &str
 }
 
 impl FrameProbe {
+    fn snapshot(
+        &self,
+        site: usize,
+        fields: &[&str],
+        target: &str,
+        invocation: &str,
+        serial: u32,
+    ) -> Invocation {
+        let id = serial + 1;
+        let seed_lineage = self
+            .lineage
+            .map(|index| format!("{target}.f{index} set value {serial}"));
+        let lineage = self
+            .lineage
+            .and_then(|index| Self::integer_field(fields, &format!("f{index}")))
+            .unwrap_or_default();
+        Invocation {
+            id,
+            site,
+            callers: self.callers.clone(),
+            variables: self.variables(fields),
+            release: format!("{target}.{invocation} set value 0"),
+            lineage,
+            seed_lineage,
+        }
+    }
+
     fn invocation(&self, fields: &[&str]) -> Option<(String, u32)> {
         let key = format!("f{}", self.invocation?);
-        let serial = fields.iter().find_map(|entry| {
+        let serial = Self::integer_field(fields, &key)?;
+        (serial != 0 && serial <= i32::MAX as u32).then_some((key, serial))
+    }
+
+    fn integer_field(fields: &[&str], key: &str) -> Option<u32> {
+        fields.iter().find_map(|entry| {
             let (field, value) = entry.split_once(':')?;
             (field.trim() == key)
                 .then(|| value.trim().parse::<u32>().ok())
                 .flatten()
-        })?;
-        (serial != 0 && serial <= i32::MAX as u32).then_some((key, serial))
+        })
     }
 
     fn variables(&self, entries: &[&str]) -> Vec<Value> {
@@ -731,6 +798,7 @@ pub(super) fn run() -> Result<()> {
     };
     let mut session: Option<Session> = None;
     let mut attaching = None;
+    let mut warned_snapshot_limit = false;
     loop {
         match receive.recv_timeout(Duration::from_millis(100)) {
             Ok(Ok(Some(request))) => {
@@ -763,7 +831,7 @@ pub(super) fn run() -> Result<()> {
                     "continue" | "next" | "stepIn" | "stepOut" if success => writer.event(
                         "continued",
                         json!({ "threadId": request.arguments["threadId"].as_u64().unwrap_or(u64::from(THREAD)),
-                            "allThreadsContinued": request.arguments["threadId"].as_u64().is_none_or(|thread| thread == u64::from(THREAD)) }),
+                            "allThreadsContinued": request.command == "continue" && request.arguments["threadId"].as_u64().is_none_or(|thread| thread == u64::from(THREAD)) }),
                     )?,
                     "disconnect" => {
                         drop(session.take());
@@ -779,6 +847,13 @@ pub(super) fn run() -> Result<()> {
                 if let Some(session) = session.as_mut() {
                     match session.poll() {
                         Ok(stops) => {
+                            if session.snapshot_limit_hit && !warned_snapshot_limit {
+                                writer.event("output", json!({
+                                    "category": "console",
+                                    "output": format!("Sand displays up to {ENTITY_SNAPSHOT_LIMIT} entity invocations per breakpoint probe and dimension. Resume visible invocations to inspect more.\n"),
+                                }))?;
+                                warned_snapshot_limit = true;
+                            }
                             for stop in stops {
                                 writer.event("stopped", stop)?;
                             }
@@ -834,7 +909,7 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
             {
                 return session.continue_invocation(thread, StepMode::Idle);
             }
-            session.resume(StepMode::Idle)?;
+            session.resume()?;
             Ok(json!({ "allThreadsContinued": true }))
         }
         "next" | "stepIn" | "stepOut" => {
@@ -857,15 +932,11 @@ fn handle(request: &Request, session: Option<&mut Session>) -> Result<Value> {
                 ),
                 _ => StepMode::Any,
             };
-            if thread == u64::from(THREAD) {
-                session.resume(mode)?;
-            } else {
-                session.continue_invocation(thread, mode)?;
-            }
+            session.continue_invocation(u64::from(frame.id), mode)?;
             Ok(json!({}))
         }
         "pause" => {
-            session.stepping = StepMode::Any;
+            session.pause_pending = true;
             session.sync()?;
             Ok(json!({}))
         }
@@ -971,6 +1042,7 @@ mod frame_tests {
                     query: "data get storage test:wait pending[0].frame".into(),
                     variables: Vec::new(),
                     invocation: Some(0),
+                    lineage: None,
                     callers: Vec::new(),
                 }],
             }],
@@ -980,7 +1052,9 @@ mod frame_tests {
             releasing: BTreeSet::new(),
             frames: Vec::new(),
             dimensions: Vec::new(),
-            stepping: StepMode::Idle,
+            stepping: BTreeMap::new(),
+            pause_pending: false,
+            snapshot_limit_hit: false,
         };
         assert_eq!(session.poll().unwrap()[0]["threadId"], 2);
         let stops = session.poll().unwrap();

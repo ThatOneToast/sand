@@ -2909,12 +2909,17 @@ impl Cx {
                     .collect(),
             });
         }
+        let mut debug_lineage = None;
         if !self.breakpoints.is_empty()
             && let Some(root) = modules.first_mut()
         {
             let id: sand::ResourceLocation = format!("{}:sand.breakpoints", pack.namespace)
                 .parse()
                 .expect("valid breakpoint State identity");
+            debug_lineage = Some(pc::FieldReference {
+                state: id.clone(),
+                field: "__debug_lineage".into(),
+            });
             let resets = self.breakpoints.iter().map(|(label, (file, span))| {
                 op_at(
                     pc::Action::ScoreSet {
@@ -2939,7 +2944,7 @@ impl Cx {
                     .breakpoints
                     .keys()
                     .map(String::as_str)
-                    .chain(std::iter::once("__invocation_sequence"))
+                    .chain(["__invocation_sequence", "__debug_lineage"])
                     .map(|name| pc::ScoreField {
                         name: name.to_owned(),
                         default: 0,
@@ -2988,7 +2993,7 @@ impl Cx {
                     },
                     body: pending.body.clone(),
                 };
-                let Some(joins) = continuations::join_wait_paths(
+                let Some(mut joins) = continuations::join_wait_paths(
                     &mut function,
                     &composition,
                     &mut remaining_wait_calls,
@@ -3001,6 +3006,12 @@ impl Cx {
                     );
                     return None;
                 };
+                if let Some(lineage) = &debug_lineage {
+                    continuations::retain_debug_lineage(&mut function.body, lineage);
+                    for join in &mut joins {
+                        continuations::retain_debug_lineage(&mut join.body, lineage);
+                    }
+                }
                 module.functions.push(function);
                 for join in joins {
                     let ptr = format!("/functions/{}", module.functions.len());

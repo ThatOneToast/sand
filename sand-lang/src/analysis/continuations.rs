@@ -85,6 +85,21 @@ fn children(action: &mut pc::Action) -> impl Iterator<Item = &mut Vec<pc::Operat
     first.into_iter().chain(second)
 }
 
+/// Carry the adapter's step identity through every wait in an instrumented pack.
+///
+/// The wait runtime saves and restores the live slot around each delivery.
+/// The adapter seeds that slot on just the selected pending frame.
+pub(super) fn retain_debug_lineage(operations: &mut [pc::Operation], lineage: &pc::FieldReference) {
+    for operation in operations {
+        if let pc::Action::Suspend { fields, .. } = &mut operation.action {
+            fields.push(lineage.clone());
+        }
+        for body in children(&mut operation.action) {
+            retain_debug_lineage(body, lineage);
+        }
+    }
+}
+
 fn restore_calls(operations: &mut [pc::Operation], calls: &[WaitCall], composed: &Composition) {
     for operation in operations {
         if let Some(site) = call_marker(&operation.action)

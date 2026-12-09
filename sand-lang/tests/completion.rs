@@ -600,6 +600,19 @@ fn data_declarations_offer_only_remaining_valid_fields() {
             "title",
             "ticks",
             "page_size",
+            "select",
+            "choices",
+            "views",
+            "start",
+            "while_open",
+        ],
+    );
+    exactly(
+        "menu Supplies { select: \"Choose supplies\", | }",
+        &[
+            "title",
+            "ticks",
+            "page_size",
             "choices",
             "views",
             "start",

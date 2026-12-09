@@ -143,7 +143,11 @@ pub fn run(index: number) {
 fn composed_waits_reject_recursion_and_shared_borrowed_receivers() {
     for (source, expected) in [
         (
-            "fn retry(value: number) -> number { wait(1, server = true); return retry(value); }",
+            "fn retry(value: number) -> number { wait(1, server = true); return retry(value) + 1; }",
+            "cannot be recursive",
+        ),
+        (
+            "fn retry(value: &mut number) -> number { wait(1, server = true); let mut different = value; return retry(different); }",
             "cannot be recursive",
         ),
         (

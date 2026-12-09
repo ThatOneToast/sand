@@ -26,6 +26,8 @@ class TerrainHarness(WorldGameplayHarness):
         self.check("NOISE_ON_FLOOR", f"in {shelf} if block 0 21 0 minecraft:gold_block")
         self.check("FLOOR_DEPTH", f"in {shelf} if block 0 19 0 minecraft:copper_block")
         self.check("FLOOR_FALLBACK", f"in {shelf} if block 0 18 0 minecraft:quartz_block")
+        self.check("CEILING_DEPTH", f"in {shelf} if block 0 7 0 minecraft:diamond_block")
+        self.check("CEILING_FALLBACK", f"in {shelf} if block 0 8 0 minecraft:quartz_block")
 
 
 def main():

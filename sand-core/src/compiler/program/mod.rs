@@ -311,6 +311,25 @@ impl Compiler {
         Self::compile_inner(program, None)
     }
 
+    /// Validate a resolved program against the portable model and target profile.
+    ///
+    /// This runs the validation phase shared by [`Self::compile`] without
+    /// lowering commands or allocating exported resources. Diagnostics discovered
+    /// during lowering still require compilation.
+    #[sand_macros::api(
+        registry = sand_api_contract, path = "sand::advanced::compiler::Compiler::validate", module = "sand::advanced::compiler",
+        summary = "Validate a portable program without emitting pack resources.",
+        context = "Runs the same model and target-profile checks that precede lowering in Compiler::compile.",
+        minecraft = "Checks portable declarations and operations against their selected Minecraft version.",
+        use_when = ["Checking portable programs without allocating export output"],
+        avoid_when = ["Producing final pack bytes or checking emission-specific invariants"],
+        params(program = "Resolved portable program with an explicit target."), returns = "Success or located portable diagnostics.",
+        example = "use sand::advanced::compiler::{Compiler, Program}; fn check(program: &Program) { let _ = Compiler::validate(program); }",
+    )]
+    pub fn validate(program: &Program) -> Result<(), Vec<Diagnostic>> {
+        validate::validate(program).map(|_| ())
+    }
+
     /// Compile the same pack bytes as [`Self::compile`] and trace emitted command
     /// lines to portable operations. Framework initialization without an
     /// operation origin is omitted from the index.

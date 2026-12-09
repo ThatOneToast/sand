@@ -34,11 +34,19 @@ pub fn run_later() { probe(52); }
 fn echo(value: number) -> number {
     return value;
 }
+pub fn delayed_probe() {
+    wait(4, server = true);
+    Journal.value += 10;
+}
+pub fn independent() {
+    Journal.value += 100;
+}
 """
+SERVER_BREAKPOINTS = ["pack.sand:5", "pack.sand:6", "pack.sand:16",
+                      "pack.sand:19", "pack.sand:20", "pack.sand:23"]
 BREAKPOINTS = [
-    "--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6",
+    *(argument for site in SERVER_BREAKPOINTS for argument in ("--break-at-server", site)),
     "--break-at", "pack.sand:11",
-    "--break-at-server", "pack.sand:16",
     "--break-file", "pack.sand",
 ]
 
@@ -117,17 +125,18 @@ class DebuggerHarness(WorldGameplayHarness):
             raise ValidationFailure("debugger", result.stderr.strip())
         return result.stdout
 
-    def value(self):
+    def journal_score(self):
         result = self.cli("inspect", "line_debug:journal")
-        match = re.search(r"^value\t.* has (-?\d+) \[", result, flags=re.MULTILINE)
+        match = re.search(r"^value\t(\S+) has (-?\d+) \[(\S+)\]$", result, flags=re.MULTILINE)
         if match is None:
             raise ValidationFailure("debugger", f"could not read Journal.value: {result}")
-        return int(match[1])
+        return match[1], int(match[2]), match[3]
 
-    def wait_value(self, expected):
+    def wait_value(self, expected, read_value=None):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if self.value() == expected:
+            value = self.journal_score()[1] if read_value is None else read_value()
+            if value == expected:
                 return
             time.sleep(0.1)
         raise ValidationFailure("debugger", f"Journal.value did not reach {expected}")
@@ -138,7 +147,7 @@ class DebuggerHarness(WorldGameplayHarness):
         self.send("function line_debug:run")
         self.send("say __SAND_DEBUG_INVOKED__")
         self.wait_for(self.marker_pattern("__SAND_DEBUG_INVOKED__"), "debugger-function", start)
-        if self.value() != 0:
+        if self.journal_score()[1] != 0:
             raise ValidationFailure("debugger", "first statement ran while its breakpoint was armed")
         self.cli("step", "5", "pack.sand:6", *BREAKPOINTS)
         self.wait_value(41)
@@ -149,6 +158,20 @@ class DebuggerHarness(WorldGameplayHarness):
         self.check_editor_protocol()
 
     def check_editor_protocol(self):
+        holder, _, objective = self.journal_score()
+        score = re.compile(rf"{re.escape(holder)} has (-?\d+) \[{re.escape(objective)}\]$")
+
+        def read_value():
+            # Vanilla shares one response buffer across RCON clients. Use the
+            # server console for assertions while the adapter polls over RCON.
+            start = len(self.lines)
+            self.send(f"scoreboard players get {holder} {objective}")
+            index = self.wait_for(score, "debugger-journal", start)
+            return int(score.search(self.lines[index])[1])
+
+        def wait_value(expected):
+            self.wait_value(expected, read_value)
+
         with (self.output / "debug-adapter.log").open("wb") as log:
             process = subprocess.Popen(
                 [self.args.binary, "lang", "debug-adapter"],
@@ -160,7 +183,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 dap.request("initialize")
                 attach = dap.send("attach", {
                     "package": str(self.args.source), "rconPort": self.rcon_port,
-                    "breakAtServer": ["pack.sand:5", "pack.sand:6", "pack.sand:16"],
+                    "breakAtServer": SERVER_BREAKPOINTS,
                     "breakAt": ["pack.sand:11"],
                     "breakFiles": ["pack.sand"],
                 })
@@ -185,13 +208,13 @@ class DebuggerHarness(WorldGameplayHarness):
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "41" for item in variables):
                     raise ValidationFailure("debug adapter", f"expected retained local = 41, got {variables}")
-                self.wait_value(0)
+                wait_value(0)
                 dap.request("next", {"threadId": 1})
                 dap.event("continued")
                 self.wait_stop(dap, 6)
-                self.wait_value(41)
+                wait_value(41)
                 dap.request("continue", {"threadId": 1})
-                self.wait_value(42)
+                wait_value(42)
                 self.send("function line_debug:run")
                 first = self.wait_stop(dap, 5)
                 self.send("function line_debug:run_later")
@@ -209,30 +232,33 @@ class DebuggerHarness(WorldGameplayHarness):
                 thread_ids = {thread["id"] for thread in dap.request("threads")["threads"]}
                 if not set(invocations.values()).issubset(thread_ids):
                     raise ValidationFailure("debug adapter", f"missing invocation threads: {thread_ids}")
-                dap.request("continue", {"threadId": invocations["41"], "singleThread": True})
-                self.wait_value(42)
+                dap.request("next", {"threadId": invocations["41"], "singleThread": True})
+                stepped = self.wait_stop(dap, 6)
+                wait_value(41)
+                dap.request("continue", {"threadId": stepped, "singleThread": True})
+                wait_value(42)
                 remaining = dap.request("scopes", {"frameId": 1})["scopes"]
                 if [scope["variablesReference"] for scope in remaining] != [invocations["52"]]:
                     raise ValidationFailure("debug adapter", f"unexpected remaining invocation: {remaining}")
                 dap.request("continue", {"threadId": invocations["52"], "singleThread": True})
-                self.wait_value(53)
+                wait_value(53)
                 self.send("function line_debug:reset")
-                self.wait_value(0)
+                wait_value(0)
                 self.send("function line_debug:run")
                 self.wait_stop(dap, 5)
                 dap.request("stepIn", {"threadId": 1})
                 invocation = self.wait_stop(dap, 16)
-                self.wait_value(0)
+                wait_value(0)
                 frames = dap.request("stackTrace", {"threadId": invocation})["stackFrames"]
                 if len(frames) != 2 or frames[1]["name"] != "probe" or frames[1]["line"] != 5:
                     raise ValidationFailure("debug adapter", f"expected retained call site: {frames}")
                 dap.request("stepOut", {"threadId": invocation, "singleThread": True})
                 self.wait_stop(dap, 6)
-                self.wait_value(41)
+                wait_value(41)
                 dap.request("continue", {"threadId": 1})
-                self.wait_value(42)
+                wait_value(42)
                 self.send("function line_debug:reset")
-                self.wait_value(0)
+                wait_value(0)
                 self.load_test_chunk("minecraft:overworld")
                 dap.request("setBreakpoints", {
                     "source": {"path": str(self.args.source)},
@@ -249,13 +275,30 @@ class DebuggerHarness(WorldGameplayHarness):
                 variables = dap.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["variables"]
                 if not any(item["name"] == "local" and item["value"] == "73" for item in variables):
                     raise ValidationFailure("debug adapter", f"expected entity local = 73, got {variables}")
-                self.wait_value(0)
+                wait_value(0)
                 dap.request("continue", {"threadId": scopes[0]["variablesReference"], "singleThread": True})
-                self.wait_value(73)
+                wait_value(73)
                 self.send("function line_debug:reset")
-                self.wait_value(0)
+                wait_value(0)
                 dap.request("continue", {"threadId": scopes[1]["variablesReference"], "singleThread": True})
-                self.wait_value(73)
+                wait_value(73)
+                self.send("function line_debug:reset")
+                wait_value(0)
+                dap.request("setBreakpoints", {
+                    "source": {"path": str(self.args.source)},
+                    "breakpoints": [{"line": 19}],
+                })
+                self.send("function line_debug:delayed_probe")
+                delayed = self.wait_stop(dap, 19)
+                self.send("tick freeze")
+                dap.request("stepIn", {"threadId": delayed, "singleThread": True})
+                self.send("function line_debug:independent")
+                wait_value(100)
+                self.send("tick unfreeze")
+                after_wait = self.wait_stop(dap, 20)
+                wait_value(100)
+                dap.request("continue", {"threadId": after_wait, "singleThread": True})
+                wait_value(110)
                 dap.request("disconnect")
                 dap.event("terminated")
                 if process.wait(timeout=10) != 0:

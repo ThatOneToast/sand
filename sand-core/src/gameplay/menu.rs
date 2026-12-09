@@ -8,8 +8,8 @@ use crate::{
 };
 use sand_commands::{CommandError, CommandResult, ObjectiveName, TextComponent};
 use sand_components::{
-    ResourceLocation,
-    dialog::{Dialog, DialogAction, DialogButton},
+    DatapackComponent, ResourceLocation,
+    dialog::{Dialog, DialogAction, DialogButton, DialogInput, DialogOption},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -49,6 +49,7 @@ pub struct Menu {
     valid: Option<Condition>,
     choices: Vec<Choice>,
     page_size: usize,
+    select_label: Option<TextComponent>,
     pub(super) object: Option<(ResourceLocation, f32)>,
 }
 impl Menu {
@@ -71,8 +72,14 @@ example = "use sand::systems::Menu;")]
             valid: None,
             choices: vec![],
             page_size: 64,
+            select_label: None,
             object: None,
         }
+    }
+
+    pub(crate) fn select_input(mut self, label: TextComponent) -> Self {
+        self.select_label = Some(label);
+        self
     }
     /// Append a visible choice, its authoritative player-context guard and action.
     /// The callback executes as the choosing player. Unbound menus use the
@@ -574,6 +581,13 @@ impl Menu {
                     format!("execute store result storage {id} menu.a{i} int 1 run scoreboard players get @s {}", token(i)),
                 ]);
                 }
+                if self.select_label.is_some() {
+                    // Substituting this string from storage preserves the
+                    // client's input placeholder through the server macro.
+                    lines.push(format!(
+                        "data modify storage {id} menu.template set value \"/trigger {trigger} set $(choice)\""
+                    ));
+                }
                 lines.extend([
                     format!(
                         "function {} with storage {id} menu",
@@ -598,12 +612,32 @@ impl Menu {
                 if definition.next.is_some() {
                     buttons.push((next, TextComponent::literal("Next")));
                 }
-                for (i, label) in buttons {
-                    dialog = dialog.button(DialogButton::new(label).action(
-                        DialogAction::run_command(format!("/trigger {trigger} set $(a{i})")),
-                    ));
+                if let Some(label) = &self.select_label {
+                    let options = buttons
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (choice, text))| {
+                            let option = DialogOption::new(format!("$(a{choice})"), text);
+                            if index == 0 { option.initial() } else { option }
+                        });
+                    dialog = dialog
+                        .input(DialogInput::single_option("choice", label, options))
+                        .button(
+                            DialogButton::new(TextComponent::translate("gui.done"))
+                                .action(DialogAction::dynamic_run_command("$(template)")),
+                        );
+                } else {
+                    for (i, label) in buttons {
+                        dialog = dialog.button(DialogButton::new(label).action(
+                            DialogAction::run_command(format!("/trigger {trigger} set $(a{i})")),
+                        ));
+                    }
                 }
-                lines.push(format!("$dialog show @s {}", dialog.to_json()));
+                dialog
+                    .validate()
+                    .map_err(|error| CommandError::new("menu", "dialog", error.to_string()))?;
+                let json = dialog.to_json();
+                lines.push(format!("$dialog show @s {json}"));
             }
             _ if part.starts_with("body_") => {
                 let i: usize = part[5..].parse().expect("registered callback");

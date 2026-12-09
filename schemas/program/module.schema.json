@@ -6328,6 +6328,16 @@
             "null"
           ]
         },
+        "select": {
+          "description": "Present the page's choices as a native selection input with this label.",
+          "items": {
+            "$ref": "#/$defs/TextPart"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "start": {
           "description": "Initial view name. Omission selects the main view.",
           "type": [
@@ -9343,6 +9353,16 @@
         "block": {
           "$ref": "#/$defs/BlockState",
           "description": "Replacement terrain material."
+        },
+        "ceiling_depth": {
+          "description": "Inclusive depth above the underside of a solid ceiling. Zero selects the ceiling block.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "floor_depth": {
           "description": "Inclusive depth beneath a solid floor surface. Zero selects the floor block.",

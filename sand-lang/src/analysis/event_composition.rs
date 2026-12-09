@@ -162,7 +162,7 @@ impl Cx {
                         continue;
                     }
                     composition.payload_sources.extend(&parents);
-                    if rule.mode == Match::Any {
+                    if rule.mode == Match::Any && rule.payload.is_none() {
                         composition.payload_alternatives.insert(def);
                     } else {
                         composition.payload_parents.insert(def, parents[0]);
@@ -340,8 +340,10 @@ impl Cx {
             }
             return None;
         };
-        if payload.is_some_and(|parent| mode != Match::All || !parents.contains(&parent)) {
-            self.error("event", file, item.span, "a payload source must be a required current-cycle parent in `after` or `after_all`");
+        if payload.is_some_and(|parent| {
+            !(windows.contains_key(&parent) || (mode == Match::All && parents.contains(&parent)))
+        }) {
+            self.error("event", file, item.span, "a payload source must be a required current-cycle parent or have a `within` window");
             return None;
         }
         Some(Rule {
@@ -453,6 +455,8 @@ impl Cx {
                 }));
             }
             if composition.payload_sources.contains(&event) {
+                // Keep the latest payload when a cycle has no new occurrence.
+                // A `within` guard controls how long consumers may read it.
                 let current_bank = self.event_parameter_banks(event, "payload_current");
                 for (_, reference, ty) in &current_bank {
                     self.register_event_payload(reference, *ty, &mut fields, &mut data_fields);

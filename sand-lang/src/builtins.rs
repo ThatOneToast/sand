@@ -3468,6 +3468,14 @@ pub const DATA_FIELDS: &[DataFieldDoc] = &[
     ),
     f(
         "menu",
+        "select",
+        FieldKind::Text,
+        false,
+        "Present the page's choices in a guarded native selection input.",
+        r#""${1:Choose a route}""#,
+    ),
+    f(
+        "menu",
         "choices",
         FieldKind::MenuChoices,
         true,

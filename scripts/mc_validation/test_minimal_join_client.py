@@ -207,6 +207,73 @@ class ScriptedInputTests(unittest.TestCase):
                     self.command()
         self.assertEqual(self.conn.sent, [])
 
+    def test_hotbar_and_use_item_follow_each_versions_wire_ids(self):
+        for protocol, hotbar in ((776, 53), (777, 54)):
+            with self.subTest(protocol=protocol):
+                controls = ScriptedInput(self.directory, protocol)
+                conn = FakeConnection([])
+                controls.teleported()
+                for action in (
+                    {"id": 1, "action": "select_hotbar", "slot": 2},
+                    {"id": 2, "action": "use_item", "offhand": True},
+                ):
+                    atomic_json(self.directory / "command.json", {
+                        **action, "deadline": time.monotonic() + 10,
+                    })
+                    controls.poll(conn, client.write_varint, (-90.0, 12.5))
+                self.assertEqual(conn.sent, [
+                    (hotbar, b"\x00\x02"),
+                    (67, b"\x01\x02" + struct.pack(">ff", -90.0, 12.5)),
+                ])
+
+    def test_only_live_guarded_menu_actions_become_fixture_commands(self):
+        def string(value):
+            data = value.encode("ascii")
+            return struct.pack(">H", len(data)) + data
+
+        def text_tag(name, value):
+            return b"\x08" + string(name) + string(value)
+
+        def button(command):
+            return (b"\x0a" + string("action")
+                    + text_tag("type", "minecraft:run_command")
+                    + text_tag("command", command) + b"\x00\x00")
+
+        valid = "trigger s1234567890abcde set 7"
+        payload = (b"\x00\x0a" + text_tag("type", "minecraft:multi_action")
+                   + b"\x09" + string("actions") + struct.pack(">Bi", 10, 2)
+                   + button("/say not-a-menu") + button("/" + valid) + b"\x00")
+        self.controls.teleported()
+        self.controls.observe(self.controls.received["show_dialog"], payload)
+        atomic_json(self.directory / "command.json", {
+            "id": 1, "deadline": time.monotonic() + 10, "action": "choose_menu", "index": 0,
+        })
+        with self.assertRaisesRegex(ValueError, "not available"):
+            self.controls.poll(self.conn, client.write_varint)
+        atomic_json(self.directory / "command.json", {
+            "id": 1, "deadline": time.monotonic() + 10, "action": "choose_menu", "index": 1,
+        })
+        self.controls.poll(self.conn, client.write_varint)
+        self.assertEqual(self.conn.sent, [(7, client.write_string(valid))])
+        self.assertEqual(self.controls.menu, [])
+        self.controls.observe(self.controls.received["show_dialog"], payload)
+        self.controls.observe(self.controls.received["clear_dialog"], b"")
+        self.assertEqual(self.controls.menu, [])
+
+    def test_inventory_swap_uses_the_observed_player_container_state(self):
+        self.controls.teleported()
+        self.controls.observe(self.controls.received["container_set_content"], b"\x00\x07")
+        atomic_json(self.directory / "command.json", {
+            "id": 1, "deadline": time.monotonic() + 10,
+            "action": "swap_inventory", "slot": 9, "hotbar": 2,
+        })
+        self.controls.observe(self.controls.received["open_screen"], b"\x03")
+        with self.assertRaisesRegex(ValueError, "not active"):
+            self.controls.poll(self.conn, client.write_varint)
+        self.controls.observe(self.controls.received["container_close"], b"\x03")
+        self.controls.poll(self.conn, client.write_varint)
+        self.assertEqual(self.conn.sent, [(18, b"\x00\x07\x00\x09\x02\x02\x00\x00")])
+
     def test_readded_uuid_uses_new_wire_id(self):
         self.add_entity(300)
         self.add_entity(400)

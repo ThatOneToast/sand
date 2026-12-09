@@ -72,7 +72,9 @@ runs.
    choose the printed `zed-sand` folder. Zed compiles it with Rust (rustup).
 
 Open any `.sand` file to start the server. Sand finds the package by walking
-up from the file to the nearest `pack.sand`. If `sand` is not on Zed's `PATH`,
+up from the file to the nearest `pack.sand`. A standalone library starts at
+`lib.sand` and uses the host pack's context when that host is open in the
+workspace. If `sand` is not on Zed's `PATH`,
 point Zed at it in `settings.json`:
 
 ```json
@@ -149,6 +151,30 @@ library graph, source files, and declared structure assets by SHA-256. Builds
 with the lockfile check that content locally. Rerun the command when changing
 the pinned libraries. Keep the libraries available at the relative paths in
 the manifest, for example as vendored directories or Git submodules.
+
+### Pinned Git libraries
+
+Use `git` and `rev` in place of `path` for a Git repository with a root
+`lib.sand`. The revision must be a full commit ID.
+
+```json
+{
+  "dependencies": [
+    {
+      "name": "rewards",
+      "git": "https://example.com/sand/rewards.git",
+      "rev": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
+```
+
+Run `sand lang fetch` to populate the project-local `.sand-git` cache,
+including transitive revisions. It accepts HTTPS and local `file://` URLs.
+Run `sand lang lock` to record the revisions and content hashes, then commit
+both dependency files. On a fresh checkout, run `sand lang fetch` and use the
+committed lockfile. Checking, building, and editor analysis use the local
+cache and verify its contents against the lockfile.
 
 ## Declarations
 
@@ -427,7 +453,8 @@ invocation's frame, so read-only slice parameters can cross a wait.
 Use `&mut [T]` to update the elements of a mutable local array, vector,
 or a writable range. The range is captured at the call and its elements
 are written back when the function returns, including across waits. A
-call can borrow multiple writable slices from distinct local collections.
+call can borrow multiple writable slices from distinct local collections or
+direct ranges with provably disjoint constant bounds on the same collection.
 
 ```rust,ignore
 fn total(values: &[number]) -> number {
@@ -510,8 +537,18 @@ Tests can send native player input during that interval. For example,
 `input = [move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5)]`
 sends a movement packet after two elapsed ticks. Use
 `attack(at = 3, player = 1, target = "00000000-0000-0000-0000-000000000001")`
-to attack an entity the client is tracking. Actions use one-based player
-numbers. The provided fixture client uses a temporary control directory
+to attack an entity the client is tracking. Use `tag = "fixture_target"` in
+place of `target` to resolve one loaded entity with that fixture tag. Use
+`select_hotbar(at = 2, player = 1, slot = 2)` to select a zero-based hotbar slot
+and `use_item(at = 6, player = 1, hand = mainhand)` to use the selected item.
+`swap_inventory(at = 2, player = 1, slot = 9, hotbar = 2)` performs a native
+hotbar swap in the player's inventory. Slots `9..=35` address the main
+inventory and `36..=44` address its hotbar.
+The hand defaults to `mainhand` and can also be `offhand`.
+`choose_menu(at = 10, player = 1, index = 0)` selects a zero-based visible
+choice from that player's active Sand menu. The normal player-owned menu
+authorization still runs on the server. Actions use
+one-based player numbers. The provided fixture client uses a temporary control directory
 specified by `SAND_TEST_CONTROL` to acknowledge packet transmission.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share
@@ -598,18 +635,25 @@ environment. For example, save this as `.zed/debug.json`:
 ```
 
 Set a line breakpoint at an instrumented statement in Zed. Continue releases the
-paused invocations at that site. Step Over looks for the next instrumented line
-in the same source function. Step Into also arms instrumented lines in called
-functions. Step Out uses the retained source caller of a paused composed call.
-Recursive calls that would suspend their caller remain outside this
-continuation model.
+paused invocations at that site. Step Over looks for the selected invocation's
+next instrumented line in the same source function. Step Into also checks
+instrumented lines in called functions. Step Out uses the retained source caller
+of a paused composed call. The selected invocation keeps its step identity
+across waits, and an unrelated breakpoint hit does not finish that step.
+A tail return such as `return countdown(steps - 1);` can repeat across
+waits without retaining a new caller frame. Mutually recursive tail calls
+must return the same type. A mutable argument can cross the recursive
+call when it forwards the corresponding parameter unchanged. General
+recursive returns that need work after each recursive call still require
+a separate continuation stack.
 The adapter displays the source location of a
 paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation
 has a stable thread and local scope while it is paused. Continue on an
 invocation thread releases just that invocation. Continue on the Sand datapack
-thread releases the paused site. The scopes keep showing their snapshots while
-Minecraft ticks.
+thread releases all currently paused invocations. The scopes keep showing their
+snapshots while Minecraft ticks. The adapter reports when an entity probe
+reaches its 16-invocation display limit in a dimension.
 
 Build with `sand lang build --break-file pack.sand` and pass
 `"breakFiles": ["pack.sand"]` in the Zed attach configuration to set
@@ -1507,7 +1551,7 @@ Conditional tags refresh on loaded reconciliation ticks. The native flags
 Releasing the archetype removes its owned tags and restores the native defaults
 of its owned flags.
 
-Zombie, husk, drowned, skeleton, stray, bogged, pig, and cow archetypes
+Zombie, husk, drowned, skeleton, stray, bogged, pig, cow, sheep, and chicken archetypes
 can reconcile `Attribute::MaxHealth`, `Attribute::MovementSpeed`, and
 `Attribute::Armor` from numeric State fields. Zombie, husk, and drowned
 archetypes also support `Attribute::AttackDamage`.
@@ -2177,7 +2221,8 @@ chunks.
 
 An optional `surface` list overrides the material of solid terrain. The first
 entry whose filters match wins. Filters include biome, inclusive Y bounds,
-`floor_depth` below the top solid block, and a two-dimensional noise range.
+`floor_depth` below the top solid block, `ceiling_depth` above the underside
+of a solid ceiling, and a two-dimensional noise range.
 Positions without a matching entry use the terrain's `block`.
 
 ```rust,ignore
@@ -2767,6 +2812,10 @@ unloaded chunks. See the [training sparks example](../../examples/lang_projectil
 
 Use `menu` for a native dialog with gameplay choices. A button can call a
 parameterless function as the selecting player, enter another view, or do both.
+Set `select: "Available routes"` to present those same choices in a native
+single-option input with a Done button. Each option carries its own session
+token, and submitting it uses the same player authorization and expiry checks
+as pressing an ordinary menu button.
 
 ```rust,ignore
 menu CampSupplies {
@@ -3005,6 +3054,12 @@ For an `#[after_any(...)]` composition with a payload, all parents must
 carry the same payload types. The first parent in authored order that
 fired in the current cycle supplies the payload.
 
+To forward the most recent payload from a previous cycle, pair
+`#[payload(Parent)]` with `#[within(Parent, ticks = N)]`. The occurrence
+clause still decides when to dispatch. New emissions replace the retained
+payload for that player and renew its window. After expiry the event cannot
+dispatch through that window until the parent emits again.
+
 ```rust,ignore
 event Delivered(code: number, label: string);
 
@@ -3066,7 +3121,7 @@ command and State models as Rust. Today the language covers:
 | Area | Language | Rust-only for now |
 | --- | --- | --- |
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
-| Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
+| Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only and writable slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
 | Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, mob health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
 | Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, same-cycle payload forwarding, predicate guards, authored advancement completion, and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |

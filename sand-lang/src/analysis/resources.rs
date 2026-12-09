@@ -783,6 +783,8 @@ impl Cx {
                 let page_size = get("page_size")
                     .and_then(|field| self.data_int(module, file, &field.value, 1, 64))
                     .map(|value| value as u32);
+                let select =
+                    get("select").and_then(|field| self.data_text(module, file, &field.value));
                 let Some(choices) = get("choices")
                     .and_then(|field| self.data_menu_choices(module, file, &field.value))
                 else {
@@ -812,6 +814,7 @@ impl Cx {
                     title,
                     ticks: ticks as u32,
                     page_size,
+                    select,
                     choices,
                     views,
                     start,
@@ -861,12 +864,33 @@ impl Cx {
                 let Some(archetype) = self.data_archetype(module, file, location, get) else {
                     return;
                 };
-                self.pointers.push((
-                    module_id,
-                    format!("/archetypes/{}", out.archetypes.len()),
-                    file,
-                    data.name.span,
-                ));
+                let pointer = format!("/archetypes/{}", out.archetypes.len());
+                if let Some(field) = get("bindings")
+                    && let DataValue::Array(entries, _) = &field.value
+                {
+                    for (index, entry) in entries.iter().enumerate() {
+                        let binding = format!("{pointer}/bindings/{index}");
+                        if let DataValue::Object(fields, _) = entry {
+                            for field in fields {
+                                let name = if field.key.name == "health" {
+                                    "value"
+                                } else {
+                                    &field.key.name
+                                };
+                                self.pointers.push((
+                                    module_id.clone(),
+                                    format!("{binding}/{name}"),
+                                    file,
+                                    field.value.span(),
+                                ));
+                            }
+                        }
+                        self.pointers
+                            .push((module_id.clone(), binding, file, entry.span()));
+                    }
+                }
+                self.pointers
+                    .push((module_id, pointer, file, data.name.span));
                 out.archetypes.push(archetype);
             }
             DataKind::Vfx => {
@@ -4475,7 +4499,14 @@ impl Cx {
                     entry,
                     "surface override",
                     &["block"],
-                    &["biome", "min_y", "max_y", "floor_depth", "noise"],
+                    &[
+                        "biome",
+                        "min_y",
+                        "max_y",
+                        "floor_depth",
+                        "ceiling_depth",
+                        "noise",
+                    ],
                 )?;
                 let block =
                     self.data_feature_block_state(module, file, fields.get("block")?, None)?;
@@ -4508,6 +4539,10 @@ impl Cx {
                     return None;
                 }
                 let floor_depth = match fields.get("floor_depth") {
+                    Some(value) => Some(self.data_int(module, file, value, 0, 4064)? as u16),
+                    None => None,
+                };
+                let ceiling_depth = match fields.get("ceiling_depth") {
                     Some(value) => Some(self.data_int(module, file, value, 0, 4064)? as u16),
                     None => None,
                 };
@@ -4546,6 +4581,7 @@ impl Cx {
                     min_y,
                     max_y,
                     floor_depth,
+                    ceiling_depth,
                     noise_threshold,
                 })
             })

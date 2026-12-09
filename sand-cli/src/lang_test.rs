@@ -114,7 +114,7 @@ pub(crate) fn run(
             for input in &test.input {
                 server.step(input.tick - elapsed, timeout)?;
                 elapsed = input.tick;
-                clients.action(input, timeout)?;
+                clients.action(&mut server, input, timeout)?;
             }
             server.step(ticks - elapsed, timeout)?;
         }
@@ -418,6 +418,26 @@ impl TestServer {
         time.context("Minecraft did not report its game time")
     }
 
+    fn fixture_uuid(&mut self, tag: &str, timeout: Duration) -> Result<String> {
+        self.send(&format!(
+            "execute in minecraft:overworld as @e[tag={tag}] run data get entity @s UUID"
+        ))?;
+        self.send("say __SAND_TEST_FIXTURE_UUID_DONE__")?;
+        let mut matches = Vec::new();
+        self.wait_for(timeout, "fixture entity identity", |line| {
+            if let Some(uuid) = fixture_uuid_from_feedback(line) {
+                matches.push(uuid);
+            }
+            line.ends_with(" __SAND_TEST_FIXTURE_UUID_DONE__")
+        })?;
+        ensure!(
+            matches.len() == 1,
+            "expected exactly one fixture entity with tag {tag}, found {}",
+            matches.len()
+        );
+        Ok(matches.pop().expect("one fixture entity"))
+    }
+
     fn step(&mut self, ticks: u32, timeout: Duration) -> Result<()> {
         if ticks == 0 {
             return Ok(());
@@ -535,7 +555,12 @@ impl TestClients {
             })
     }
 
-    fn action(&mut self, input: &TestInput, timeout: Duration) -> Result<()> {
+    fn action(
+        &mut self,
+        server: &mut TestServer,
+        input: &TestInput,
+        timeout: Duration,
+    ) -> Result<()> {
         let client = self
             .children
             .get_mut(usize::from(input.player - 1))
@@ -545,6 +570,11 @@ impl TestClients {
             .as_ref()
             .context("missing input fixture control directory")?;
         let timeout = timeout.min(Duration::from_secs(25));
+        let target = match &input.action {
+            TestInputAction::Attack(uuid) => Some(uuid.to_ascii_lowercase()),
+            TestInputAction::AttackTagged(tag) => Some(server.fixture_uuid(tag, timeout)?),
+            _ => None,
+        };
         let read_status = |phase: &str, ready: &dyn Fn(&serde_json::Value) -> bool| -> Result<()> {
             let deadline = Instant::now() + timeout;
             loop {
@@ -569,23 +599,42 @@ impl TestClients {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        read_status("fixture readiness and target tracking", &|status| {
-            status["ready"] == true
-                && match &input.action {
-                    TestInputAction::Move(_) => true,
-                    TestInputAction::Attack(uuid) => {
-                        status["entities"][uuid.to_ascii_lowercase()].is_number()
+        read_status(
+            "fixture readiness, target tracking, and menu availability",
+            &|status| {
+                status["ready"] == true
+                    && target
+                        .as_ref()
+                        .is_none_or(|uuid| status["entities"][uuid].is_number())
+                    && match input.action {
+                        TestInputAction::ChooseMenu(index) => status["menu_choices"]
+                            .as_array()
+                            .is_some_and(|choices| choices.iter().any(|choice| choice == index)),
+                        TestInputAction::SwapInventory { .. } => status["inventory_ready"] == true,
+                        _ => true,
                     }
-                }
-        })?;
+            },
+        )?;
         client.sent += 1;
         let expires = (SystemTime::now().duration_since(UNIX_EPOCH)? + timeout).as_secs_f64();
         let action = match &input.action {
             TestInputAction::Move(position) => serde_json::json!({
                 "id": client.sent, "expires_unix": expires, "action": "move_pos_rot", "position": position,
             }),
-            TestInputAction::Attack(uuid) => serde_json::json!({
-                "id": client.sent, "expires_unix": expires, "action": "attack", "uuid": uuid,
+            TestInputAction::Attack(_) | TestInputAction::AttackTagged(_) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "attack", "uuid": target,
+            }),
+            TestInputAction::SelectHotbar(slot) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "select_hotbar", "slot": slot,
+            }),
+            TestInputAction::UseItem { offhand } => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "use_item", "offhand": offhand,
+            }),
+            TestInputAction::ChooseMenu(index) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "choose_menu", "index": index,
+            }),
+            TestInputAction::SwapInventory { slot, hotbar } => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "swap_inventory", "slot": slot, "hotbar": hotbar,
             }),
         };
         let temporary = control.join("command.tmp");
@@ -608,6 +657,27 @@ impl TestClients {
         }
         Ok(())
     }
+}
+
+fn fixture_uuid_from_feedback(line: &str) -> Option<String> {
+    let (_, words) = line.rsplit_once(" has the following entity data: [I;")?;
+    let uuid: [i32; 4] = words
+        .strip_suffix(']')?
+        .split(',')
+        .map(|word| word.trim().parse::<i32>())
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?
+        .try_into()
+        .ok()?;
+    let hex = uuid.map(|word| format!("{word:08x}")).concat();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
 }
 
 impl Drop for TestClients {

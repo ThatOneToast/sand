@@ -185,7 +185,10 @@ pub use recipe::{
 
 // ── Dialog ────────────────────────────────────────────────────────────────────
 
-pub use dialog::{Dialog, DialogAction, DialogBody, DialogButton, DialogKind, DialogTag};
+pub use dialog::{
+    Dialog, DialogAction, DialogBody, DialogButton, DialogInput, DialogKind, DialogOption,
+    DialogTag,
+};
 
 // ── Tag ───────────────────────────────────────────────────────────────────────
 

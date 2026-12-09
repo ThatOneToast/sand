@@ -67,7 +67,7 @@ pub struct NoiseSettings {
     use_when = ["Changing the surface material by biome or height"],
     avoid_when = ["Using the default terrain block everywhere"],
     example = "use sand::component::TerrainSurface;",
-    fields(block = "Replacement terrain material.", biome = "Optional biome filter.", min_y = "Optional inclusive minimum absolute Y.", max_y = "Optional inclusive maximum absolute Y.", floor_depth = "Optional inclusive depth beneath a solid floor surface.", noise_threshold = "Optional 2D noise identity and inclusive minimum and maximum sample values."),
+    fields(block = "Replacement terrain material.", biome = "Optional biome filter.", min_y = "Optional inclusive minimum absolute Y.", max_y = "Optional inclusive maximum absolute Y.", floor_depth = "Optional inclusive depth beneath a solid floor surface.", ceiling_depth = "Optional inclusive depth above the underside of a solid ceiling.", noise_threshold = "Optional 2D noise identity and inclusive minimum and maximum sample values."),
 )]
 pub struct TerrainSurface {
     /// Replacement terrain material.
@@ -85,6 +85,9 @@ pub struct TerrainSurface {
     /// Inclusive depth beneath a solid floor surface. Zero selects the floor block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor_depth: Option<u16>,
+    /// Inclusive depth above the underside of a solid ceiling. Zero selects the ceiling block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling_depth: Option<u16>,
     /// Two-dimensional noise identity and inclusive minimum and maximum sample values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<(String, f64, f64)>")]
@@ -117,15 +120,18 @@ impl TerrainSurface {
                 rule,
             );
         }
-        if let Some(offset) = self.floor_depth {
-            rule = when(
-                json!({
-                    "type": "minecraft:stone_depth", "offset": offset,
-                    "add_surface_depth": false, "secondary_depth_range": 0,
-                    "surface_type": "floor",
-                }),
-                rule,
-            );
+        for (surface_type, depth) in [("floor", self.floor_depth), ("ceiling", self.ceiling_depth)]
+        {
+            if let Some(offset) = depth {
+                rule = when(
+                    json!({
+                        "type": "minecraft:stone_depth", "offset": offset,
+                        "add_surface_depth": false, "secondary_depth_range": 0,
+                        "surface_type": surface_type,
+                    }),
+                    rule,
+                );
+            }
         }
         if let Some((noise, min, max)) = &self.noise_threshold {
             rule = when(
@@ -455,6 +461,19 @@ impl DatapackComponent for NoiseSettings {
                         &format!("surface[{index}].noise_threshold"),
                         "noise bounds must be finite and ordered",
                     ));
+                }
+                for (field, depth) in [
+                    ("floor_depth", rule.floor_depth),
+                    ("ceiling_depth", rule.ceiling_depth),
+                ] {
+                    if depth.is_some_and(|value| value > 4064) {
+                        return Err(validation::error(
+                            &self.location,
+                            KIND,
+                            &format!("surface[{index}].{field}"),
+                            "surface depth must be in 0..=4064",
+                        ));
+                    }
                 }
             }
             return Ok(());

@@ -78,6 +78,8 @@ on:
       - "scripts/mc_validation/run_bounded_item_event_proof.py"
       - "sand-core/tests/event_chain_bounded_item_transport.rs"
       - "scripts/mc_validation/minimal_join_client.py"
+      - "scripts/mc_validation/scripted_input.py"
+      - "scripts/mc_validation/dialog_input.py"
       - "scripts/mc_validation/test_minimal_join_client.py"
       - "scripts/mc_validation/protocols.py"
       - "scripts/mc_validation/protocol_metadata/**"

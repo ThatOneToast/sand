@@ -42,6 +42,16 @@ pub enum TestInputAction {
     Move([f64; 5]),
     /// Melee attack against the currently tracked entity with this UUID.
     Attack(String),
+    /// Resolve the unique loaded fixture entity with this tag and attack it.
+    AttackTagged(String),
+    /// Select a zero-based hotbar slot.
+    SelectHotbar(u8),
+    /// Use the current item. False selects the main hand and true the off hand.
+    UseItem { offhand: bool },
+    /// Choose a visible button index from the active Sand menu page.
+    ChooseMenu(u8),
+    /// Perform the native player-inventory hotbar swap for one slot.
+    SwapInventory { slot: u8, hotbar: u8 },
 }
 
 #[derive(Clone, Default)]
@@ -181,7 +191,7 @@ impl Cx {
                 "test",
                 file,
                 span,
-                "expected move_player(...) or attack(...) in the input timeline",
+                "expected move_player, attack, select_hotbar, use_item, choose_menu, or swap_inventory in the input timeline",
             );
             return None;
         };
@@ -255,30 +265,115 @@ impl Cx {
                 TestInputAction::Move(values)
             }
             "attack" if path.segments.len() == 1 => {
-                let Some(Expr::Str { value: uuid, .. }) = named.remove("target") else {
-                    self.error("test", file, span, "attack needs a target UUID string");
+                match (named.remove("target"), named.remove("tag")) {
+                    (Some(Expr::Str { value: uuid, .. }), None)
+                        if uuid.len() == 36
+                            && uuid.bytes().enumerate().all(|(index, byte)| {
+                                if matches!(index, 8 | 13 | 18 | 23) {
+                                    byte == b'-'
+                                } else {
+                                    byte.is_ascii_hexdigit()
+                                }
+                            }) =>
+                    {
+                        TestInputAction::Attack(uuid.clone())
+                    }
+                    (None, Some(Expr::Str { value: tag, .. }))
+                        if !tag.is_empty()
+                            && tag.len() <= 64
+                            && tag.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || b"_.-+".contains(&byte)
+                            }) =>
+                    {
+                        TestInputAction::AttackTagged(tag.clone())
+                    }
+                    _ => {
+                        self.error(
+                            "test",
+                            file,
+                            span,
+                            "attack needs one target UUID or a valid fixture entity tag",
+                        );
+                        return None;
+                    }
+                }
+            }
+            "select_hotbar" if path.segments.len() == 1 => {
+                let slot = named
+                    .remove("slot")
+                    .and_then(|value| self.eval_i32(module, file, value, Some(Ty::Number), None))
+                    .filter(|slot| (0..=8).contains(slot));
+                let Some(slot) = slot else {
+                    self.error("test", file, span, "select_hotbar needs a slot in 0..=8");
                     return None;
                 };
-                if uuid.len() != 36
-                    || uuid.bytes().enumerate().any(|(index, byte)| {
-                        if matches!(index, 8 | 13 | 18 | 23) {
-                            byte != b'-'
-                        } else {
-                            !byte.is_ascii_hexdigit()
-                        }
-                    })
-                {
-                    self.error("test", file, span, "attack target must be a UUID");
+                TestInputAction::SelectHotbar(slot as u8)
+            }
+            "use_item" if path.segments.len() == 1 => {
+                let offhand = match named.remove("hand") {
+                    None => false,
+                    Some(Expr::Path(path))
+                        if path.segments.len() == 1 && path.last().name == "mainhand" =>
+                    {
+                        false
+                    }
+                    Some(Expr::Path(path))
+                        if path.segments.len() == 1 && path.last().name == "offhand" =>
+                    {
+                        true
+                    }
+                    Some(_) => {
+                        self.error(
+                            "test",
+                            file,
+                            span,
+                            "use_item hand must be mainhand or offhand",
+                        );
+                        return None;
+                    }
+                };
+                TestInputAction::UseItem { offhand }
+            }
+            "choose_menu" if path.segments.len() == 1 => {
+                let index = named
+                    .remove("index")
+                    .and_then(|value| self.eval_i32(module, file, value, Some(Ty::Number), None))
+                    .filter(|index| (0..66).contains(index));
+                let Some(index) = index else {
+                    self.error("test", file, span, "choose_menu needs an index in 0..=65");
                     return None;
-                }
-                TestInputAction::Attack(uuid.clone())
+                };
+                TestInputAction::ChooseMenu(index as u8)
+            }
+            "swap_inventory" if path.segments.len() == 1 => {
+                let mut argument = |key, range: std::ops::RangeInclusive<i64>| {
+                    named
+                        .remove(key)
+                        .and_then(|value| {
+                            self.eval_i32(module, file, value, Some(Ty::Number), None)
+                        })
+                        .filter(|value| range.contains(value))
+                        .map(|value| value as u8)
+                };
+                let (Some(slot), Some(hotbar)) =
+                    (argument("slot", 9..=44), argument("hotbar", 0..=8))
+                else {
+                    self.error(
+                        "test",
+                        file,
+                        span,
+                        "swap_inventory needs a slot in 9..=44 and hotbar in 0..=8",
+                    );
+                    return None;
+                };
+                TestInputAction::SwapInventory { slot, hotbar }
             }
             _ => {
                 self.error(
                     "test",
                     file,
                     span,
-                    "expected move_player(...) or attack(...) in the input timeline",
+                    "expected move_player, attack, select_hotbar, use_item, choose_menu, or swap_inventory in the input timeline",
                 );
                 return None;
             }

@@ -10,6 +10,8 @@ global state Journal {
     cancelled: bool,
     branches: number,
     tested_condition: number,
+    tail_a: number,
+    tail_b: number,
 }
 
 struct Counter { value: number }
@@ -73,6 +75,37 @@ fn late_condition() -> bool {
     return true;
 }
 
+fn countdown(steps: number, total: number) -> number {
+    if steps == 0 { return total; }
+    wait(1, server = true);
+    return countdown(steps - 1, total + steps);
+}
+
+fn even_after(steps: number) -> bool {
+    if steps == 0 { return true; }
+    wait(1, server = true);
+    return odd_after(steps - 1);
+}
+
+fn odd_after(steps: number) -> bool {
+    if steps == 0 { return false; }
+    wait(1, server = true);
+    return even_after(steps - 1);
+}
+
+fn add_after(values: &mut [number], steps: number) -> number {
+    if steps == 0 { return values[0]; }
+    wait(1, server = true);
+    values[0] += steps;
+    return add_after(values, steps - 1);
+}
+
+fn record_countdown(first: bool, steps: number, offset: number) {
+    let finished = offset + countdown(steps, 0);
+    if first { Journal.tail_a = finished; }
+    else { Journal.tail_b = finished; }
+}
+
 fn branches(mode: number) {
     if mode == 1 || test_condition() { Journal.branches += later(2, 1); }
     match mode {
@@ -95,6 +128,8 @@ pub fn run() {
     calculate(1, 1, 8, "second");
     branches(1);
     branches(2);
+    record_countdown(true, 4, 10);
+    record_countdown(false, 2, 50);
     discard();
     cancel_waits(server = true, group = "discard");
     summon(Entity::Marker, tag = "wait_probe_owner");
@@ -106,11 +141,16 @@ pub fn run() {
         Journal.finished = 1;
     }
     wait(20, server = true);
+    let parity_ok = even_after(4) && odd_after(3);
+    let mut accumulated = [10, 99];
+    let borrowed_result = add_after(accumulated, 3);
     for entity in entities(type = Entity::Marker, tag = "wait_probe_owner") { kill(); }
     if Journal.first == 41 && Journal.second == 80
         && Journal.first_label == "first" && Journal.second_label == "second"
         && Journal.branches == 12 && Journal.tested_condition == 1
-        && Journal.selected == 12 && Journal.finished == 1 && !Journal.cancelled {
+        && Journal.selected == 12 && Journal.finished == 1 && !Journal.cancelled
+        && Journal.tail_a == 20 && Journal.tail_b == 53 && parity_ok
+        && borrowed_result == 16 && accumulated[0] == 16 && accumulated[1] == 99 {
         raw!("say __SAND_LANGUAGE_OK__");
     } else {
         raw!("say __SAND_LANGUAGE_FAILED__");

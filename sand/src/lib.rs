@@ -352,7 +352,8 @@ pub mod participant {
 pub mod component {
     pub use sand_components::advancement::InventorySlotsPredicate;
     pub use sand_components::dialog::{
-        Dialog, DialogAction, DialogBody, DialogButton, DialogKind, DialogTag, DialogText,
+        Dialog, DialogAction, DialogBody, DialogButton, DialogInput, DialogKind, DialogOption,
+        DialogTag, DialogText,
     };
     pub use sand_components::{
         BannerPattern, Biome, BiomeAdditionsSound, BiomeAmbientSounds, BiomeEffects,

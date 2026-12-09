@@ -1,4 +1,4 @@
-//! Loading a package, its modules, and its local libraries.
+//! Loading a package, its modules, and its locked libraries.
 //!
 //! Module files follow Rust's layout. A root file or a `mod.sand` file owns
 //! its directory, so `mod combat;` there loads `combat.sand` or
@@ -24,6 +24,7 @@ pub const DEPENDENCY_LOCK: &str = "sand.dependencies.lock";
 /// Entry file for a reusable local library.
 pub const LIBRARY_ROOT: &str = "lib.sand";
 const MAX_DEPENDENCIES: usize = 128;
+const GIT_CACHE: &str = ".sand-git";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +36,44 @@ struct DependencyManifest {
 #[serde(deny_unknown_fields)]
 struct Dependency {
     name: String,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    git: Option<String>,
+    rev: Option<String>,
+}
+
+/// The immutable Git revision required for one cached library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitLibrary {
+    /// Repository URL used by explicit dependency acquisition.
+    pub git: String,
+    /// Full commit object ID. Branch names and tags are never resolved.
+    pub rev: String,
+}
+
+impl GitLibrary {
+    fn valid(&self) -> bool {
+        (self.git.starts_with("https://") || self.git.starts_with("file:///"))
+            && !self
+                .git
+                .contains(|character: char| character.is_control() || character.is_whitespace())
+            && matches!(self.rev.len(), 40 | 64)
+            && self.rev.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
+    fn cache_entry(&self, directory: &Path) -> PathBuf {
+        let mut hash = Sha256::new();
+        hash.update(self.git.as_bytes());
+        hash.update([0]);
+        hash.update(self.rev.as_bytes());
+        directory.join(format!("{:x}", hash.finalize()))
+    }
+}
+
+fn git_cache(root: &Path) -> PathBuf {
+    root.ancestors()
+        .find(|ancestor| ancestor.file_name().is_some_and(|name| name == GIT_CACHE))
+        .map_or_else(|| root.with_file_name(GIT_CACHE), Path::to_path_buf)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +90,8 @@ struct LockedLibrary {
     imports: BTreeMap<String, String>,
     files: BTreeMap<String, String>,
     assets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git: Option<GitLibrary>,
 }
 
 /// One parsed source file.
@@ -117,9 +157,30 @@ pub struct Package {
     pub diagnostics: Vec<Diagnostic>,
     pub(crate) library_preview: bool,
     pub(crate) structure_assets: BTreeMap<String, Result<Vec<u8>, String>>,
+    git_libraries: BTreeMap<ModuleId, GitLibrary>,
+    missing_git: BTreeMap<PathBuf, GitLibrary>,
 }
 
 impl Package {
+    /// Git revisions absent from the offline cache, keyed by their destination.
+    ///
+    /// Hosts may explicitly acquire these revisions and repeat package loading.
+    /// Loading and language analysis never fetch from the network.
+    pub fn missing_git_libraries(&self) -> &BTreeMap<PathBuf, GitLibrary> {
+        &self.missing_git
+    }
+
+    /// Local Git checkouts used by the resolved package and their declared sources.
+    ///
+    /// The offline loader checks source and asset hashes from the lockfile.
+    /// Hosts can also verify checkout revisions before creating a new lockfile.
+    pub fn cached_git_libraries(&self) -> impl Iterator<Item = (&Path, &GitLibrary)> {
+        self.git_libraries.iter().map(|(&module, library)| {
+            let entry = &self.files[self.module(module).file.0].path;
+            (entry.parent().expect("library directory"), library)
+        })
+    }
+
     /// Files owned by the pack itself. Dependencies are read-only to the formatter.
     pub fn owned_files(&self) -> impl Iterator<Item = &SourceData> {
         let files = self
@@ -194,6 +255,7 @@ impl Package {
                         imports: imports(root),
                         files,
                         assets,
+                        git: self.git_libraries.get(&id).cloned(),
                     },
                 ))
             })
@@ -271,6 +333,13 @@ pub fn load(root: &Path, files: &dyn FileProvider) -> Package {
                 message,
             ));
         }
+    } else if !package.git_libraries.is_empty() && !root.starts_with(git_cache(root)) {
+        package.diagnostics.push(Diagnostic::error(
+            "dependency",
+            FileId(0),
+            Span::default(),
+            "Git libraries require sand.dependencies.lock; run `sand lang lock`",
+        ));
     }
     package
 }
@@ -289,6 +358,8 @@ pub fn load_for_lock(root: &Path, files: &dyn FileProvider) -> Package {
             diagnostics: Vec::new(),
             library_preview: false,
             structure_assets: BTreeMap::new(),
+            git_libraries: BTreeMap::new(),
+            missing_git: BTreeMap::new(),
         },
     };
     let text = files.read(root).unwrap_or_default();
@@ -362,7 +433,13 @@ impl Loader<'_> {
         let mut dependencies = manifest.dependencies;
         dependencies.sort_by(|left, right| left.name.cmp(&right.name));
         let mut seen = BTreeSet::new();
-        for Dependency { name, path } in dependencies {
+        for Dependency {
+            name,
+            path,
+            git,
+            rev,
+        } in dependencies
+        {
             if matches!(name.as_str(), "crate" | "super" | "self" | "Self")
                 || !parser::is_identifier(&name)
                 || !seen.insert(name.clone())
@@ -379,18 +456,62 @@ impl Loader<'_> {
                 );
                 continue;
             }
-            if path.is_absolute() || path.as_os_str().is_empty() {
-                self.dependency_error(
-                    file,
-                    format!("dependency `{name}` needs a relative directory"),
-                );
-                continue;
-            }
-            let path = dir.join(path).join(LIBRARY_ROOT);
+            let cache = git_cache(&self.package.root);
+            let (path, git) = match (path, git, rev) {
+                (Some(path), None, None) if !path.is_absolute() && !path.as_os_str().is_empty() => {
+                    let path = dir.join(path).join(LIBRARY_ROOT);
+                    if let Ok(within_cache) = dir.strip_prefix(&cache)
+                        && let Some(entry) = within_cache.components().next()
+                    {
+                        let boundary = cache.join(entry.as_os_str());
+                        let target = path
+                            .canonicalize()
+                            .unwrap_or_else(|_| normalize_path(&path));
+                        if !target.starts_with(&boundary) {
+                            self.dependency_error(
+                                file,
+                                format!("path dependency `{name}` leaves its Git checkout"),
+                            );
+                            continue;
+                        }
+                    }
+                    (path, None)
+                }
+                (None, Some(git), Some(rev)) => {
+                    let source = GitLibrary {
+                        git,
+                        rev: rev.to_ascii_lowercase(),
+                    };
+                    if !source.valid() {
+                        self.dependency_error(file, format!("Git dependency `{name}` needs an HTTPS or file URL and a full hexadecimal commit ID"));
+                        continue;
+                    }
+                    let destination = source.cache_entry(&cache);
+                    let path = destination.join(LIBRARY_ROOT);
+                    if self.provider.read(&path).is_none() {
+                        self.package.missing_git.insert(destination, source);
+                        self.dependency_error(file, format!("Git dependency `{name}` is missing from the cache; run `sand lang fetch`"));
+                        continue;
+                    }
+                    (path, Some(source))
+                }
+                _ => {
+                    self.dependency_error(
+                        file,
+                        format!(
+                            "dependency `{name}` needs a relative path or a Git URL and revision"
+                        ),
+                    );
+                    continue;
+                }
+            };
             let path = path
                 .canonicalize()
                 .unwrap_or_else(|_| normalize_path(&path));
             if let Some(target) = self.load_library(root, &name, path) {
+                if let Some(source) = git {
+                    self.package.git_libraries.insert(target, source);
+                }
                 self.package.modules[root.0]
                     .dependencies
                     .insert(name, target);

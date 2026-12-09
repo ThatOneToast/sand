@@ -66,10 +66,14 @@ terrain ShelfTerrain {
     min_y: 0,
     height: 64,
     block: Block::QuartzBlock,
-    density: { gradient: { from_y: 20, to_y: 24, from_value: 1, to_value: -1 } },
+    density: { min: [
+        { gradient: { from_y: 4, to_y: 8, from_value: -1, to_value: 1 } },
+        { gradient: { from_y: 20, to_y: 24, from_value: 1, to_value: -1 } },
+    ] },
     surface: [
         { block: Block::GoldBlock, floor_depth: 0, noise: { source: Ripple, min: -20, max: 20 } },
         { block: Block::CopperBlock, floor_depth: 2 },
+        { block: Block::DiamondBlock, ceiling_depth: 0 },
     ],
 }
 

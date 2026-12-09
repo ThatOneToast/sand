@@ -1236,6 +1236,11 @@ pub(super) fn validate(
             if let Some(error) = static_text_error(&menu.title, None) {
                 push(format!("{ptr}/title"), error);
             }
+            if let Some(select) = &menu.select
+                && let Some(error) = static_text_error(select, None)
+            {
+                push(format!("{ptr}/select"), error);
+            }
             for (choices, path) in menu.choice_lists() {
                 if choices.is_empty() {
                     push(

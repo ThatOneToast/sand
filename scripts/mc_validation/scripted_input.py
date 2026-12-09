@@ -115,7 +115,7 @@ class ScriptedInput:
                              if value not in removed}
             self.publish()
 
-    def poll(self, conn, write_varint):
+    def poll(self, conn, write_varint, rotation=(0.0, 0.0)):
         """Return the position and rotation of any movement packet sent."""
         path = self.directory / "command.json"
         if not path.exists():
@@ -165,6 +165,20 @@ class ScriptedInput:
             # Harness only supports grounded movement, no horizontal collision.
             packet_id, payload = self.sent["move_player_pos_rot"], struct.pack(">dddffB", *position, 1)
             movement = struct.unpack_from(">dddff", payload)
+        elif action == "select_hotbar":
+            if set(command) != {"id", clock, "action", "slot"}:
+                raise ValueError("invalid hotbar selection fields")
+            slot = command["slot"]
+            if type(slot) is not int or not 0 <= slot <= 8:
+                raise ValueError("hotbar slot must be in 0..8")
+            packet_id, payload = self.sent["set_carried_item"], struct.pack(">h", slot)
+        elif action == "use_item":
+            if set(command) != {"id", clock, "action", "offhand"} or type(command["offhand"]) is not bool:
+                raise ValueError("invalid item use fields")
+            # Both versions encode hand and sequence as VarInts, then yaw and pitch as floats.
+            hand = int(command["offhand"])
+            packet_id = self.sent["use_item"]
+            payload = write_varint(hand) + write_varint(sequence) + struct.pack(">ff", *rotation)
         else:
             raise ValueError("unsupported scripted action")
         conn.send_packet(packet_id, payload)

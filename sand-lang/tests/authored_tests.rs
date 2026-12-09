@@ -9,7 +9,7 @@ const SOURCE: &str = include_str!("fixtures/authored_tests.sand");
 fn production_omits_test_entries_and_test_builds_emit_wrappers() {
     let production = analyze_one(SOURCE);
     let prod_pack = compile(&production);
-    assert_eq!(production.tests.len(), 8);
+    assert_eq!(production.tests.len(), 9);
     assert_eq!(
         production.tests[2].setup.as_deref(),
         Some("test_probe:setup_reload")

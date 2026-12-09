@@ -217,7 +217,7 @@ def run_session(conn, host, port, protocol_version, username, run_seconds, on_jo
                 # socket timeout merely to poll the local control mailbox.
                 readable, _, _ = select.select([conn.sock], [], [], 0.05)
                 if not readable:
-                    movement = controls.poll(conn, write_varint)
+                    movement = controls.poll(conn, write_varint, position[3:])
                     if movement is not None:
                         position = movement
                     continue

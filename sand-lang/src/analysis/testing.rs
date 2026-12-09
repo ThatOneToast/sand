@@ -42,6 +42,10 @@ pub enum TestInputAction {
     Move([f64; 5]),
     /// Melee attack against the currently tracked entity with this UUID.
     Attack(String),
+    /// Select a zero-based hotbar slot.
+    SelectHotbar(u8),
+    /// Use the current item. False selects the main hand and true the off hand.
+    UseItem { offhand: bool },
 }
 
 #[derive(Clone, Default)]
@@ -181,7 +185,7 @@ impl Cx {
                 "test",
                 file,
                 span,
-                "expected move_player(...) or attack(...) in the input timeline",
+                "expected move_player, attack, select_hotbar, or use_item in the input timeline",
             );
             return None;
         };
@@ -273,12 +277,48 @@ impl Cx {
                 }
                 TestInputAction::Attack(uuid.clone())
             }
+            "select_hotbar" if path.segments.len() == 1 => {
+                let slot = named
+                    .remove("slot")
+                    .and_then(|value| self.eval_i32(module, file, value, Some(Ty::Number), None))
+                    .filter(|slot| (0..=8).contains(slot));
+                let Some(slot) = slot else {
+                    self.error("test", file, span, "select_hotbar needs a slot in 0..=8");
+                    return None;
+                };
+                TestInputAction::SelectHotbar(slot as u8)
+            }
+            "use_item" if path.segments.len() == 1 => {
+                let offhand = match named.remove("hand") {
+                    None => false,
+                    Some(Expr::Path(path))
+                        if path.segments.len() == 1 && path.last().name == "mainhand" =>
+                    {
+                        false
+                    }
+                    Some(Expr::Path(path))
+                        if path.segments.len() == 1 && path.last().name == "offhand" =>
+                    {
+                        true
+                    }
+                    Some(_) => {
+                        self.error(
+                            "test",
+                            file,
+                            span,
+                            "use_item hand must be mainhand or offhand",
+                        );
+                        return None;
+                    }
+                };
+                TestInputAction::UseItem { offhand }
+            }
             _ => {
                 self.error(
                     "test",
                     file,
                     span,
-                    "expected move_player(...) or attack(...) in the input timeline",
+                    "expected move_player, attack, select_hotbar, or use_item in the input timeline",
                 );
                 return None;
             }

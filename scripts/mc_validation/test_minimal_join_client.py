@@ -207,6 +207,25 @@ class ScriptedInputTests(unittest.TestCase):
                     self.command()
         self.assertEqual(self.conn.sent, [])
 
+    def test_hotbar_and_use_item_follow_each_versions_wire_ids(self):
+        for protocol, hotbar in ((776, 53), (777, 54)):
+            with self.subTest(protocol=protocol):
+                controls = ScriptedInput(self.directory, protocol)
+                conn = FakeConnection([])
+                controls.teleported()
+                for action in (
+                    {"id": 1, "action": "select_hotbar", "slot": 2},
+                    {"id": 2, "action": "use_item", "offhand": True},
+                ):
+                    atomic_json(self.directory / "command.json", {
+                        **action, "deadline": time.monotonic() + 10,
+                    })
+                    controls.poll(conn, client.write_varint, (-90.0, 12.5))
+                self.assertEqual(conn.sent, [
+                    (hotbar, b"\x00\x02"),
+                    (67, b"\x01\x02" + struct.pack(">ff", -90.0, 12.5)),
+                ])
+
     def test_readded_uuid_uses_new_wire_id(self):
         self.add_entity(300)
         self.add_entity(400)

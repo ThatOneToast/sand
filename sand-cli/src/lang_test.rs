@@ -572,10 +572,10 @@ impl TestClients {
         read_status("fixture readiness and target tracking", &|status| {
             status["ready"] == true
                 && match &input.action {
-                    TestInputAction::Move(_) => true,
                     TestInputAction::Attack(uuid) => {
                         status["entities"][uuid.to_ascii_lowercase()].is_number()
                     }
+                    _ => true,
                 }
         })?;
         client.sent += 1;
@@ -586,6 +586,12 @@ impl TestClients {
             }),
             TestInputAction::Attack(uuid) => serde_json::json!({
                 "id": client.sent, "expires_unix": expires, "action": "attack", "uuid": uuid,
+            }),
+            TestInputAction::SelectHotbar(slot) => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "select_hotbar", "slot": slot,
+            }),
+            TestInputAction::UseItem { offhand } => serde_json::json!({
+                "id": client.sent, "expires_unix": expires, "action": "use_item", "offhand": offhand,
             }),
         };
         let temporary = control.join("command.tmp");

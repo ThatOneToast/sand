@@ -537,8 +537,11 @@ Tests can send native player input during that interval. For example,
 `input = [move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5)]`
 sends a movement packet after two elapsed ticks. Use
 `attack(at = 3, player = 1, target = "00000000-0000-0000-0000-000000000001")`
-to attack an entity the client is tracking. Actions use one-based player
-numbers. The provided fixture client uses a temporary control directory
+to attack an entity the client is tracking. Use
+`select_hotbar(at = 2, player = 1, slot = 2)` to select a zero-based hotbar slot
+and `use_item(at = 6, player = 1, hand = mainhand)` to use the selected item.
+The hand defaults to `mainhand` and can also be `offhand`. Actions use
+one-based player numbers. The provided fixture client uses a temporary control directory
 specified by `SAND_TEST_CONTROL` to acknowledge packet transmission.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
 checks the server version and exits unsuccessfully if any test fails. Tests share

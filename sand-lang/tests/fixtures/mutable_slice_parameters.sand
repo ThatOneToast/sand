@@ -17,8 +17,10 @@ pub fn run() {
     add_range_later(vector_range.borrow_slice_mut(1, 5), array_range.borrow_slice_mut(1, 2));
     add_range(array_range, 6);
     add_range(array_range.borrow_slice_mut(9, 2), 10);
-    if vector_range[0] == 9 && vector_range[1] == 18 && vector_range[2] == 11
-        && array_range[0] == 7 && array_range[1] == 10 && array_range[2] == 3
+    add_range_later(vector_range.borrow_slice_mut(0, 1), vector_range.borrow_slice_mut(2, 3));
+    add_range_later(array_range.borrow_slice_mut(0, 1), array_range.borrow_slice_mut(2, 3));
+    if vector_range[0] == 17 && vector_range[1] == 18 && vector_range[2] == 19
+        && array_range[0] == 15 && array_range[1] == 10 && array_range[2] == 11
     {
         raw!("say __SAND_LANGUAGE_OK__");
     } else {

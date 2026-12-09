@@ -81,6 +81,17 @@ class EventHarness(PlayerHarness):
             self.advance(1)
             self.assert_event(alpha, "check_parcel_a")
             self.assert_event(beta, "check_parcel_b")
+            for player in (alpha, beta):
+                self.send(self.call(player, "finish"))
+            self.advance(1)
+            self.assert_event(alpha, "history_a")
+            self.assert_event(beta, "history_b")
+            self.advance(3)
+            for player in (alpha, beta):
+                self.send(self.call(player, "finish"))
+            self.advance(1)
+            self.assert_event(alpha, "history_a")
+            self.assert_event(beta, "history_b")
             self.send("tick unfreeze")
 
 

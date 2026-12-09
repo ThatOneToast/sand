@@ -1284,7 +1284,7 @@ impl Cx {
                         if borrowed.iter().any(|(_, other)| address.overlaps(other))
                             || slices
                                 .iter()
-                                .any(|(_, other)| address.source == other.source)
+                                .any(|(_, other)| address.overlaps_slice(other))
                         {
                             self.error("borrow", file, expr.span(), "a mutable slice must have exclusive access to its source during the call");
                             return None;

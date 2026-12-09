@@ -356,6 +356,7 @@ impl Cx {
         let file = body.file;
         let span = value.span();
         let at = |action| op_at(action, file, span);
+        let mut static_range = None;
         let view = if let Some(local) = Self::local_of(body, value) {
             body.used.insert(local);
             self.references.push(Reference {
@@ -382,9 +383,24 @@ impl Cx {
         } else {
             let (local, [from, to], mutable) = self.borrowed_slice_parts(body, value)?;
             let bounds = [self.temp(body), self.temp(body)];
-            self.emit(body, &bounds[0], Ty::Number, from, ops)?;
-            self.emit(body, &bounds[1], Ty::Number, to, ops)?;
-            let source = if let Some(parent) = body.borrowed_slices.get(&local).cloned() {
+            let parent = body.borrowed_slices.get(&local).cloned();
+            if parent.is_none()
+                && [from, to]
+                    .into_iter()
+                    .all(|bound| Self::is_const_in(body, bound))
+            {
+                let start = self.eval_i32(body.module, file, from, Some(Ty::Number), None)? as i32;
+                let end = self.eval_i32(body.module, file, to, Some(Ty::Number), None)? as i32;
+                for (score, value) in bounds.iter().cloned().zip([start, end]) {
+                    ops.push(at(pc::Action::ScoreSet { score, value }));
+                }
+                let first = start.max(0);
+                static_range = Some(first..end.max(first));
+            } else {
+                self.emit(body, &bounds[0], Ty::Number, from, ops)?;
+                self.emit(body, &bounds[1], Ty::Number, to, ops)?;
+            }
+            let source = if let Some(parent) = parent {
                 self.narrow_borrowed_view(body, &parent, &bounds, span, ops);
                 parent.source
             } else {
@@ -452,6 +468,7 @@ impl Cx {
             source,
             source_ty,
             first,
+            static_range,
         })
     }
 
@@ -870,14 +887,28 @@ pub(super) struct ValueAddress {
 }
 
 pub(super) struct MutableSliceArgument {
-    pub(super) source: pc::FieldReference,
+    source: pc::FieldReference,
     source_ty: Ty,
     first: pc::FieldReference,
+    static_range: Option<std::ops::Range<i32>>,
 }
 
 impl MutableSliceArgument {
     pub(super) fn overlaps(&self, address: &ValueAddress) -> bool {
         self.source == address.root
+    }
+
+    pub(super) fn overlaps_slice(&self, other: &Self) -> bool {
+        self.source == other.source
+            && match (&self.static_range, &other.static_range) {
+                (Some(left), Some(right)) => {
+                    !left.is_empty()
+                        && !right.is_empty()
+                        && left.start < right.end
+                        && right.start < left.end
+                }
+                _ => true,
+            }
     }
 }
 

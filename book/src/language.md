@@ -429,7 +429,8 @@ invocation's frame, so read-only slice parameters can cross a wait.
 Use `&mut [T]` to update the elements of a mutable local array, vector,
 or a writable range. The range is captured at the call and its elements
 are written back when the function returns, including across waits. A
-call can borrow multiple writable slices from distinct local collections.
+call can borrow multiple writable slices from distinct local collections or
+direct ranges with provably disjoint constant bounds on the same collection.
 
 ```rust,ignore
 fn total(values: &[number]) -> number {
@@ -3006,6 +3007,12 @@ with `#[payload(Parent)]`. Other parents and `within` clauses gate dispatch.
 For an `#[after_any(...)]` composition with a payload, all parents must
 carry the same payload types. The first parent in authored order that
 fired in the current cycle supplies the payload.
+
+To forward the most recent payload from a previous cycle, pair
+`#[payload(Parent)]` with `#[within(Parent, ticks = N)]`. The occurrence
+clause still decides when to dispatch. New emissions replace the retained
+payload for that player and renew its window. After expiry the event cannot
+dispatch through that window until the parent emits again.
 
 ```rust,ignore
 event Delivered(code: number, label: string);

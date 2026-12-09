@@ -10,6 +10,9 @@ player state Result {
     label: string,
     code: number,
     alternative: number,
+    history_hits: number,
+    history_label: string,
+    history_code: number,
 }
 
 event Opened;
@@ -63,6 +66,18 @@ event Nested;
 #[after(Finished)]
 #[within(Opened, ticks = 3)]
 event Recent;
+
+#[after(Finished)]
+#[within(Delivered, ticks = 3)]
+#[payload(Delivered)]
+event RecentParcel(parcel: Parcel);
+
+#[on(RecentParcel)]
+fn record_history(parcel: Parcel) {
+    Result.history_hits += 1;
+    Result.history_label = parcel.label;
+    Result.history_code = parcel.codes[0];
+}
 
 #[on(Either)] fn record_either() { Result.either += 1; }
 #[on(Both)] fn record_both() { Result.both += 1; }
@@ -130,5 +145,17 @@ pub fn check_parcel_a() {
 pub fn check_parcel_b() {
     if Result.parcels == 1 && Result.label == "beta" && Result.code == 48 {
         raw!("say __SAND_EVENT_CHECK_PARCEL_B__");
+    }
+}
+
+pub fn history_a() {
+    if Result.history_hits == 1 && Result.history_label == "alpha" && Result.history_code == 24 {
+        raw!("say __SAND_EVENT_HISTORY_A__");
+    }
+}
+
+pub fn history_b() {
+    if Result.history_hits == 1 && Result.history_label == "beta" && Result.history_code == 48 {
+        raw!("say __SAND_EVENT_HISTORY_B__");
     }
 }

@@ -34,11 +34,19 @@ pub fn run_later() { probe(52); }
 fn echo(value: number) -> number {
     return value;
 }
+pub fn delayed_probe() {
+    wait(4, server = true);
+    Journal.value += 10;
+}
+pub fn independent() {
+    Journal.value += 100;
+}
 """
+SERVER_BREAKPOINTS = ["pack.sand:5", "pack.sand:6", "pack.sand:16",
+                      "pack.sand:19", "pack.sand:20", "pack.sand:23"]
 BREAKPOINTS = [
-    "--break-at-server", "pack.sand:5", "--break-at-server", "pack.sand:6",
+    *(argument for site in SERVER_BREAKPOINTS for argument in ("--break-at-server", site)),
     "--break-at", "pack.sand:11",
-    "--break-at-server", "pack.sand:16",
     "--break-file", "pack.sand",
 ]
 
@@ -160,7 +168,7 @@ class DebuggerHarness(WorldGameplayHarness):
                 dap.request("initialize")
                 attach = dap.send("attach", {
                     "package": str(self.args.source), "rconPort": self.rcon_port,
-                    "breakAtServer": ["pack.sand:5", "pack.sand:6", "pack.sand:16"],
+                    "breakAtServer": SERVER_BREAKPOINTS,
                     "breakAt": ["pack.sand:11"],
                     "breakFiles": ["pack.sand"],
                 })
@@ -259,6 +267,23 @@ class DebuggerHarness(WorldGameplayHarness):
                 self.wait_value(0)
                 dap.request("continue", {"threadId": scopes[1]["variablesReference"], "singleThread": True})
                 self.wait_value(73)
+                self.send("function line_debug:reset")
+                self.wait_value(0)
+                dap.request("setBreakpoints", {
+                    "source": {"path": str(self.args.source)},
+                    "breakpoints": [{"line": 19}],
+                })
+                self.send("function line_debug:delayed_probe")
+                delayed = self.wait_stop(dap, 19)
+                self.send("tick freeze")
+                dap.request("stepIn", {"threadId": delayed, "singleThread": True})
+                self.send("function line_debug:independent")
+                self.wait_value(100)
+                self.send("tick unfreeze")
+                after_wait = self.wait_stop(dap, 20)
+                self.wait_value(100)
+                dap.request("continue", {"threadId": after_wait, "singleThread": True})
+                self.wait_value(110)
                 dap.request("disconnect")
                 dap.event("terminated")
                 if process.wait(timeout=10) != 0:

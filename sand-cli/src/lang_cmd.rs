@@ -687,6 +687,7 @@ fn live_breakpoints(
             {
                 Some("0") => "disarmed",
                 Some("1") => "armed",
+                Some("2") => "stepping",
                 _ => bail!("could not read breakpoint `{label}`: {response}"),
             };
             Ok((label.clone(), status))

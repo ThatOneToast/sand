@@ -1373,16 +1373,29 @@ impl Cx {
         }
         let function = self.function_reference(def)?;
         let function = if slots.ret.is_some() || !slots.writebacks.is_empty() {
-            self.mark_wait_call(
-                body,
-                def,
-                retained_depth,
-                borrowed
+            let borrow_transfer = if borrowed
+                .iter()
+                .any(|(_, address)| self.address_uses_state(address))
+            {
+                super::continuations::BorrowTransfer::Shared
+            } else if let Some(source) = body.owner.and_then(|owner| self.fn_slots.get(&owner))
+                && source.writebacks.len() == slots.writebacks.len()
+                && source
+                    .writebacks
                     .iter()
-                    .any(|(_, address)| self.address_uses_state(address)),
-                span,
-                function,
-            )
+                    .zip(&slots.writebacks)
+                    .all(|(from, to)| {
+                        from.index == to.index
+                            && from.ty == to.ty
+                            && Self::local_of(body, exprs[to.index])
+                                == Some(source.params[from.index].1)
+                    })
+            {
+                super::continuations::BorrowTransfer::Forwarded
+            } else {
+                super::continuations::BorrowTransfer::Local
+            };
+            self.mark_wait_call(body, def, retained_depth, borrow_transfer, span, function)
         } else {
             function
         };
@@ -2230,8 +2243,16 @@ impl Cx {
                     }
                     body.temp_depth = depth;
                     self.copy_value(slot, &temp, *ty, file, value.span(), ops);
-                } else if self.emit(body, slot, *ty, value, ops).is_none() {
-                    return;
+                } else {
+                    let first = self.wait_calls.len();
+                    if self.emit(body, slot, *ty, value, ops).is_none() {
+                        return;
+                    }
+                    if let Expr::Call { .. } = value
+                        && let Some(owner) = body.owner
+                    {
+                        self.mark_tail_return(first, owner, value.span());
+                    }
                 }
             }
             (Some((_, ty)), None) => {
@@ -2845,7 +2866,7 @@ impl Cx {
                         condition: armed(invocation.clone(), Some(1), None),
                         then: vec![op_at(
                             pc::Action::Branch {
-                                condition: armed(score, Some(1), Some(1)),
+                                condition: armed(score, Some(1), Some(2)),
                                 then: vec![Self::marker_set(1, file, span)],
                                 otherwise: Vec::new(),
                             },

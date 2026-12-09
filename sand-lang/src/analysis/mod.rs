@@ -2995,6 +2995,7 @@ impl Cx {
                 };
                 let Some(mut joins) = continuations::join_wait_paths(
                     &mut function,
+                    pending.def,
                     &composition,
                     &mut remaining_wait_calls,
                 ) else {

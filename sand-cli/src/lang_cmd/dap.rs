@@ -67,6 +67,7 @@ struct Site {
     line: u32,
     column: u32,
     arm: String,
+    arm_step: String,
     release: String,
     probes: Vec<String>,
     frames: Vec<FrameProbe>,
@@ -113,6 +114,12 @@ enum StepMode {
     Within(sand_lang::DefId),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArmMode {
+    Breakpoint,
+    Step,
+}
+
 impl StepMode {
     fn includes(self, site: &Site) -> bool {
         match self {
@@ -127,7 +134,7 @@ struct Session {
     console: ConsoleSession,
     sites: Vec<Site>,
     initial: BTreeSet<usize>,
-    armed: BTreeSet<usize>,
+    armed: BTreeMap<usize, ArmMode>,
     selected: BTreeSet<usize>,
     releasing: BTreeSet<usize>,
     frames: Vec<Invocation>,
@@ -251,13 +258,20 @@ impl Session {
                 "breakpoint `{label}` has no compiled wait"
             );
             let owner = source_owner(&analysis, *file, span.start);
+            let arm = breakpoint_control(&analysis, label, true)?;
+            let arm_step = format!(
+                "{} 2",
+                arm.strip_suffix(" 1")
+                    .context("unexpected breakpoint command")?
+            );
             sites.push(Site {
                 label: label.clone(),
                 owner,
                 path: source.path.clone(),
                 line: position.line + 1,
                 column: position.col + 1,
-                arm: breakpoint_control(&analysis, label, true)?,
+                arm,
+                arm_step,
                 release: breakpoint_control(&analysis, label, false)?,
                 probes: pending,
                 frames,
@@ -273,10 +287,22 @@ impl Session {
             .enumerate()
             .filter_map(|(id, site)| (existing[&site.label] == "armed").then_some(id))
             .collect();
+        let armed = sites
+            .iter()
+            .enumerate()
+            .filter_map(|(id, site)| {
+                let mode = match existing[&site.label] {
+                    "armed" => ArmMode::Breakpoint,
+                    "stepping" => ArmMode::Step,
+                    _ => return None,
+                };
+                Some((id, mode))
+            })
+            .collect();
         Ok(Self {
             console: local_console(options.rcon_port)?,
             sites,
-            armed: initial.clone(),
+            armed,
             initial,
             selected: BTreeSet::new(),
             releasing: BTreeSet::new(),
@@ -324,32 +350,46 @@ impl Session {
     }
 
     fn sync(&mut self) -> Result<()> {
-        let mut desired = self.initial.clone();
-        desired.extend(&self.selected);
-        desired.extend(self.frames.iter().map(|frame| frame.site));
-        desired.extend(self.sites.iter().enumerate().filter_map(|(id, site)| {
-            (self.pause_pending || self.stepping.values().any(|step| step.includes(site)))
-                .then_some(id)
-        }));
-        for id in &self.releasing {
-            desired.remove(id);
-        }
+        let desired = self
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(id, site)| {
+                let explicitly_armed =
+                    self.pause_pending || self.initial.contains(&id) || self.selected.contains(&id);
+                let mode = if self.releasing.contains(&id) {
+                    return None;
+                } else if explicitly_armed {
+                    ArmMode::Breakpoint
+                } else if self.frames.iter().any(|frame| frame.site == id)
+                    || self.stepping.values().any(|step| step.includes(site))
+                {
+                    ArmMode::Step
+                } else {
+                    return None;
+                };
+                Some((id, mode))
+            })
+            .collect();
         self.apply(desired)
     }
 
-    fn apply(&mut self, desired: BTreeSet<usize>) -> Result<()> {
-        let arm = desired.difference(&self.armed).copied().collect::<Vec<_>>();
-        let release = self.armed.difference(&desired).copied().collect::<Vec<_>>();
-        for (ids, armed) in [(arm, true), (release, false)] {
-            for id in ids {
-                let site = &self.sites[id];
-                let command = if armed { &site.arm } else { &site.release };
-                apply_breakpoint_control(&mut self.console, &site.label, command)?;
-                if armed {
-                    self.armed.insert(id);
-                } else {
-                    self.armed.remove(&id);
-                }
+    fn apply(&mut self, desired: BTreeMap<usize, ArmMode>) -> Result<()> {
+        for (id, site) in self.sites.iter().enumerate() {
+            let mode = desired.get(&id).copied();
+            if mode == self.armed.get(&id).copied() {
+                continue;
+            }
+            let command = match mode {
+                Some(ArmMode::Breakpoint) => &site.arm,
+                Some(ArmMode::Step) => &site.arm_step,
+                None => &site.release,
+            };
+            apply_breakpoint_control(&mut self.console, &site.label, command)?;
+            if let Some(mode) = mode {
+                self.armed.insert(id, mode);
+            } else {
+                self.armed.remove(&id);
             }
         }
         Ok(())
@@ -378,7 +418,8 @@ impl Session {
         self.sync()?;
         let mut stops = Vec::new();
         let mut update_sites = false;
-        for id in self.armed.clone() {
+        let armed = self.armed.keys().copied().collect::<Vec<_>>();
+        for id in armed {
             if !self.pending(id)? {
                 continue;
             }
@@ -764,7 +805,12 @@ impl FrameProbe {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.apply(self.initial.clone());
+        let desired = self
+            .initial
+            .iter()
+            .map(|&id| (id, ArmMode::Breakpoint))
+            .collect();
+        let _ = self.apply(desired);
     }
 }
 
@@ -1035,6 +1081,7 @@ mod frame_tests {
                 line: 3,
                 column: 1,
                 arm: String::new(),
+                arm_step: String::new(),
                 release: String::new(),
                 probes: vec![pending.into()],
                 frames: vec![FrameProbe {
@@ -1047,19 +1094,21 @@ mod frame_tests {
                 }],
             }],
             initial: BTreeSet::from([0]),
-            armed: BTreeSet::from([0]),
+            armed: BTreeMap::from([(0, ArmMode::Breakpoint)]),
             selected: BTreeSet::from([0]),
             releasing: BTreeSet::new(),
             frames: Vec::new(),
             dimensions: Vec::new(),
-            stepping: BTreeMap::new(),
+            stepping: BTreeMap::from([(99, StepMode::Any)]),
             pause_pending: false,
             snapshot_limit_hit: false,
         };
         assert_eq!(session.poll().unwrap()[0]["threadId"], 2);
+        assert!(session.stepping.contains_key(&99));
         let stops = session.poll().unwrap();
         assert_eq!(stops.len(), 1);
         assert_eq!(stops[0]["threadId"], 3);
+        assert!(session.stepping.contains_key(&99));
         assert_eq!(session.threads()["threads"].as_array().unwrap().len(), 3);
         assert_eq!(session.stack_trace(3)["stackFrames"][0]["line"], 3);
         assert_eq!(

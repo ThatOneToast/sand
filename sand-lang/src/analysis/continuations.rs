@@ -17,21 +17,31 @@ pub(super) struct WaitCall {
     slots: Vec<pc::FieldReference>,
     temp_prefix: String,
     temp_depth: usize,
-    shared_borrow: bool,
+    borrow_transfer: BorrowTransfer,
+    tail: bool,
     file: FileId,
     span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BorrowTransfer {
+    Shared,
+    Local,
+    Forwarded,
 }
 
 #[derive(Default)]
 pub(super) struct Composition {
     calls: BTreeMap<usize, ComposedCall>,
     bodies: BTreeMap<DefId, Vec<pc::Operation>>,
+    tail_owners: BTreeSet<DefId>,
 }
 
 struct ComposedCall {
     target: DefId,
     original: pc::FunctionReference,
     fields: Vec<pc::FieldReference>,
+    tail: bool,
 }
 
 fn call_marker(action: &pc::Action) -> Option<usize> {
@@ -100,7 +110,24 @@ pub(super) fn retain_debug_lineage(operations: &mut [pc::Operation], lineage: &p
     }
 }
 
-fn restore_calls(operations: &mut [pc::Operation], calls: &[WaitCall], composed: &Composition) {
+fn restore_calls(operations: &mut Vec<pc::Operation>, calls: &[WaitCall], composed: &Composition) {
+    let tail_origins = operations
+        .iter()
+        .filter_map(|operation| {
+            let site = call_marker(&operation.action)?;
+            composed
+                .calls
+                .get(&site)?
+                .tail
+                .then_some(operation.origin.clone())
+        })
+        .collect::<Vec<_>>();
+    operations.retain(|operation| {
+        !matches!(
+            operation.action,
+            pc::Action::PushFrame { .. } | pc::Action::PopFrame { .. }
+        ) || !tail_origins.contains(&operation.origin)
+    });
     for operation in operations {
         if let Some(site) = call_marker(&operation.action)
             && !composed.calls.contains_key(&site)
@@ -381,38 +408,61 @@ impl Cx {
         let invocation = self.slot(format!("{}_debug_invocation", body.slot));
         self.value_slots(&invocation, Ty::Number);
         let at = |action| op_at(action, file, span);
+        let lineage = pc::FieldReference {
+            state: score.state.clone(),
+            field: "__debug_lineage".into(),
+        };
+        let admit = vec![
+            at(pc::Action::ScoreAdd {
+                score: sequence.clone(),
+                value: 1,
+            }),
+            at(pc::Action::Branch {
+                condition: pc::Condition::Range(pc::ScoreComparison {
+                    score: sequence.clone(),
+                    min: None,
+                    max: Some(0),
+                }),
+                then: vec![at(pc::Action::ScoreSet {
+                    score: sequence.clone(),
+                    value: 1,
+                })],
+                otherwise: Vec::new(),
+            }),
+            at(pc::Action::ScoreOperation {
+                score: invocation.clone(),
+                operator: pc::ScoreOperator::Set,
+                operand: pc::ScoreOperand::Field(sequence),
+            }),
+        ];
+        // A step-only site is invisible to normal gameplay invocations.
+        ops.push(at(pc::Action::ScoreSet {
+            score: invocation.clone(),
+            value: 0,
+        }));
         ops.push(at(pc::Action::Branch {
             condition: pc::Condition::Range(pc::ScoreComparison {
                 score: score.clone(),
                 min: Some(1),
                 max: Some(1),
             }),
-            then: vec![
-                at(pc::Action::ScoreAdd {
-                    score: sequence.clone(),
-                    value: 1,
+            then: admit.clone(),
+            otherwise: vec![at(pc::Action::Branch {
+                condition: pc::Condition::Range(pc::ScoreComparison {
+                    score: score.clone(),
+                    min: Some(2),
+                    max: Some(2),
                 }),
-                at(pc::Action::Branch {
+                then: vec![at(pc::Action::Branch {
                     condition: pc::Condition::Range(pc::ScoreComparison {
-                        score: sequence.clone(),
-                        min: None,
-                        max: Some(0),
+                        score: lineage,
+                        min: Some(1),
+                        max: None,
                     }),
-                    then: vec![at(pc::Action::ScoreSet {
-                        score: sequence.clone(),
-                        value: 1,
-                    })],
+                    then: admit,
                     otherwise: Vec::new(),
-                }),
-                at(pc::Action::ScoreOperation {
-                    score: invocation.clone(),
-                    operator: pc::ScoreOperator::Set,
-                    operand: pc::ScoreOperand::Field(sequence),
-                }),
-            ],
-            otherwise: vec![at(pc::Action::ScoreSet {
-                score: invocation.clone(),
-                value: 0,
+                })],
+                otherwise: Vec::new(),
             })],
         }));
         self.lower_repeat(
@@ -472,7 +522,7 @@ impl Cx {
         body: &BodyCx,
         target: DefId,
         temp_depth: usize,
-        shared_borrow: bool,
+        borrow_transfer: BorrowTransfer,
         span: Span,
         original: pc::FunctionReference,
     ) -> pc::FunctionReference {
@@ -485,13 +535,28 @@ impl Cx {
             slots: body.wait_slots.clone(),
             temp_prefix: format!("{}_t", body.slot),
             temp_depth,
-            shared_borrow,
+            borrow_transfer,
+            tail: false,
             file: body.file,
             span,
         });
         pc::FunctionReference::Internal {
             id: sand::ResourceLocation::new(self.namespace(), format!("{CALL_MARKER}{site}"))
                 .expect("valid call marker"),
+        }
+    }
+
+    pub(super) fn mark_tail_return(&mut self, first: usize, owner: DefId, span: Span) {
+        let source = &self.fn_slots[&owner];
+        for call in &mut self.wait_calls[first..] {
+            let target = &self.fn_slots[&call.target];
+            if call.span == span
+                && ((source.writebacks.is_empty() && target.writebacks.is_empty())
+                    || call.borrow_transfer == BorrowTransfer::Forwarded)
+                && source.ret.as_ref().map(|(_, ty)| ty) == target.ret.as_ref().map(|(_, ty)| ty)
+            {
+                call.tail = true;
+            }
         }
     }
 
@@ -537,9 +602,10 @@ impl Cx {
             if !suspending.contains(&call.target) {
                 continue;
             }
-            if let Some(caller) = call.caller
-                && lowerer.reenters(call.target, caller)
-            {
+            let recursive = call
+                .caller
+                .is_some_and(|caller| lowerer.reenters(call.target, caller));
+            if recursive && !call.tail {
                 self.error(
                     "wait",
                     call.file,
@@ -548,7 +614,7 @@ impl Cx {
                 );
                 continue;
             }
-            if call.shared_borrow {
+            if call.borrow_transfer == BorrowTransfer::Shared {
                 self.error("wait", call.file, call.span, "a mutable borrow held across a wait must be local; copy the State value into a local and assign it back explicitly");
                 continue;
             }
@@ -580,8 +646,12 @@ impl Cx {
                     target: call.target,
                     original: call.original.clone(),
                     fields,
+                    tail: recursive && call.tail,
                 },
             );
+            if recursive {
+                composed.tail_owners.insert(call.target);
+            }
         }
         for function in &mut lowerer.functions {
             restore_calls(&mut function.body, &calls, &composed);
@@ -628,6 +698,7 @@ fn frame_suspends(operations: &[pc::Operation], composed: &impl Fn(usize) -> boo
 /// suffix, and suspending retains the suffix call for the resumed path.
 pub(super) fn join_wait_paths(
     function: &mut pc::Function,
+    owner: Option<DefId>,
     composition: &Composition,
     remaining: &mut usize,
 ) -> Option<Vec<pc::Function>> {
@@ -638,6 +709,17 @@ pub(super) fn join_wait_paths(
         composition,
         retained: Vec::new(),
         callers: Vec::new(),
+        tail_entries: owner
+            .into_iter()
+            .map(|def| {
+                (
+                    def,
+                    pc::FunctionReference::Internal {
+                        id: function.id.clone(),
+                    },
+                )
+            })
+            .collect(),
         remaining,
         exhausted: false,
     };
@@ -653,6 +735,7 @@ struct WaitJoins<'a> {
     composition: &'a Composition,
     retained: Vec<pc::FieldReference>,
     callers: Vec<serde_json::Value>,
+    tail_entries: BTreeMap<DefId, pc::FunctionReference>,
     remaining: &'a mut usize,
     exhausted: bool,
 }
@@ -761,8 +844,20 @@ impl WaitJoins<'_> {
                     self.rewrite(otherwise, fallthrough);
                 }
                 action if let Some(site) = call_marker(action) => {
-                    let fallthrough = self.take_suffix(&mut suffix);
-                    operation = self.compose_call(site, operation.origin, fallthrough);
+                    let call = &self.composition.calls[&site];
+                    if call.tail
+                        && let Some(entry) = self.tail_entries.get(&call.target)
+                    {
+                        // The recursive callee returns to the original caller.
+                        // Its arguments are staged already and it needs no new frame.
+                        suffix.clear();
+                        operation.action = pc::Action::Call {
+                            function: entry.clone(),
+                        };
+                    } else {
+                        let fallthrough = self.take_suffix(&mut suffix);
+                        operation = self.compose_call(site, operation.origin, fallthrough);
+                    }
                 }
                 _ => {}
             }
@@ -794,14 +889,39 @@ impl WaitJoins<'_> {
         let mut body = self.composition.bodies[&call.target].clone();
         Self::complete_returns(&mut body, &completion);
         let retained = self.retained.len();
-        self.retained.extend_from_slice(&call.fields);
+        if !call.tail {
+            self.retained.extend_from_slice(&call.fields);
+        }
         let callers = self.callers.len();
-        self.callers.extend(origin.clone());
+        if !call.tail {
+            self.callers.extend(origin.clone());
+        }
+        let tail_entry = self
+            .composition
+            .tail_owners
+            .contains(&call.target)
+            .then(|| {
+                let entry = self.outline(Vec::new());
+                let entry_ref = pc::FunctionReference::Internal {
+                    id: self.functions[entry].id.clone(),
+                };
+                (entry, self.tail_entries.insert(call.target, entry_ref))
+            });
         self.rewrite_nested_frames(&mut body);
         self.rewrite(&mut body, Some(completion));
+        let entry = if let Some((entry, previous)) = tail_entry {
+            if let Some(previous) = previous {
+                self.tail_entries.insert(call.target, previous);
+            } else {
+                self.tail_entries.remove(&call.target);
+            }
+            self.functions[entry].body = body;
+            entry
+        } else {
+            self.outline(body)
+        };
         self.retained.truncate(retained);
         self.callers.truncate(callers);
-        let entry = self.outline(body);
         self.call(entry, origin)
     }
 

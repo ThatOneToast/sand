@@ -640,8 +640,12 @@ next instrumented line in the same source function. Step Into also checks
 instrumented lines in called functions. Step Out uses the retained source caller
 of a paused composed call. The selected invocation keeps its step identity
 across waits, and an unrelated breakpoint hit does not finish that step.
-Recursive calls that would suspend their caller remain outside this
-continuation model.
+A tail return such as `return countdown(steps - 1);` can repeat across
+waits without retaining a new caller frame. Mutually recursive tail calls
+must return the same type. A mutable argument can cross the recursive
+call when it forwards the corresponding parameter unchanged. General
+recursive returns that need work after each recursive call still require
+a separate continuation stack.
 The adapter displays the source location of a
 paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation

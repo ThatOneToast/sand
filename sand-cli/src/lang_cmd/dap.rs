@@ -397,14 +397,9 @@ impl Session {
 
     fn pending(&mut self, id: usize) -> Result<bool> {
         for probe in &self.sites[id].probes {
-            let response = self.console.query(probe)?;
-            if response.starts_with("Test passed") {
+            if breakpoint_probe(&mut self.console, probe)? {
                 return Ok(true);
             }
-            ensure!(
-                response.starts_with("Test failed"),
-                "could not inspect breakpoint wait: {response}"
-            );
         }
         Ok(false)
     }
@@ -464,11 +459,7 @@ impl Session {
     fn snapshot_frames(&mut self, id: usize) -> Result<Vec<Invocation>> {
         let mut snapshots = Vec::new();
         for frame in &self.sites[id].frames {
-            if !self
-                .console
-                .query(&frame.pending)?
-                .starts_with("Test passed")
-            {
+            if !breakpoint_probe(&mut self.console, &frame.pending)? {
                 continue;
             }
             if let Some((selector, path)) = frame
@@ -632,6 +623,24 @@ impl Session {
         self.frames
             .iter()
             .find(|frame| u64::from(frame.id) == thread)
+    }
+}
+
+fn breakpoint_probe(console: &mut ConsoleSession, command: &str) -> Result<bool> {
+    let response = console.query(command)?;
+    // Vanilla can prepend feedback from another command with no separator.
+    // The execute condition's result is the final feedback in the response.
+    match response.trim_end().rsplit_once("Test ") {
+        Some((_, "failed")) => Ok(false),
+        Some((_, "passed")) => Ok(true),
+        Some((_, result))
+            if result
+                .strip_prefix("passed. Count: ")
+                .is_some_and(|count| count.parse::<u32>().is_ok()) =>
+        {
+            Ok(true)
+        }
+        _ => anyhow::bail!("could not inspect breakpoint wait: {response}"),
     }
 }
 
@@ -1057,7 +1066,9 @@ mod frame_tests {
     fn discovers_and_resumes_a_later_invocation_while_the_first_stays_paused() {
         let mut snapshots = 0;
         let (console, worker) = test_console(move |command| match command {
-            "execute if data storage test:wait pending[0]" => "Test passed",
+            "execute if data storage test:wait pending[0]" => {
+                "#sand_line_debug_journal_668a6116 has 1 [s76deb2bf1010b45]Test passed. Count: 1"
+            }
             "data get storage test:wait pending" => {
                 snapshots += 1;
                 if snapshots == 2 {
@@ -1123,6 +1134,19 @@ mod frame_tests {
         assert_eq!(session.stack_trace(2)["totalFrames"], 1);
         assert_eq!(session.stack_trace(3)["totalFrames"], 0);
         drop(session);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn breakpoint_probe_reads_the_final_condition_result() {
+        let (mut console, worker) = test_console(|command| match command {
+            "failed" => "#journal has 1 [score]Test failed",
+            "unexpected" => "Test passed\nUnknown command",
+            _ => panic!("unexpected command: {command}"),
+        });
+        assert!(!breakpoint_probe(&mut console, "failed").unwrap());
+        assert!(breakpoint_probe(&mut console, "unexpected").is_err());
+        drop(console);
         worker.join().unwrap();
     }
 

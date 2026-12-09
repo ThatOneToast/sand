@@ -4,6 +4,7 @@
 //! so `sand lang build` needs neither Cargo nor `sand.toml`.
 
 mod dap;
+mod git_dependencies;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
@@ -58,8 +59,10 @@ enum Command {
     },
     /// Type-check a Sand language package without writing files
     Check(Input),
-    /// Pin local libraries and assets in the package's offline lockfile
+    /// Pin libraries and assets in the package's offline lockfile
     Lock(Input),
+    /// Fetch the immutable Git revisions declared by a package and its dependencies
+    Fetch(Input),
     /// Compile a Sand language package into a datapack directory
     Build {
         #[command(flatten)]
@@ -321,6 +324,14 @@ pub fn run(args: LangArgs) -> Result<()> {
             Ok(())
         }
         Command::Fmt { input, check } => format_package(&input.path, check),
+        Command::Fetch(input) => {
+            let root = package_root(&input.path)?;
+            let package = git_dependencies::fetch(&root)?;
+            let analysis = sand_lang::analyze(package);
+            report(&analysis)?;
+            println!("Git dependencies available for {}", root.display());
+            Ok(())
+        }
         Command::Lock(input) => {
             let root = package_root(&input.path)?;
             let package = sand_lang::load_for_lock(&root, &DiskFiles);

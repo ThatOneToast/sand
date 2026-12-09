@@ -9,6 +9,7 @@
 .idea/
 .vscode/
 .zed/
+.sand-git/
 *.iml
 .claude
 book/book/

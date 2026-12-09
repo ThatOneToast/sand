@@ -152,6 +152,30 @@ with the lockfile check that content locally. Rerun the command when changing
 the pinned libraries. Keep the libraries available at the relative paths in
 the manifest, for example as vendored directories or Git submodules.
 
+### Pinned Git libraries
+
+Use `git` and `rev` in place of `path` for a Git repository with a root
+`lib.sand`. The revision must be a full commit ID.
+
+```json
+{
+  "dependencies": [
+    {
+      "name": "rewards",
+      "git": "https://example.com/sand/rewards.git",
+      "rev": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
+```
+
+Run `sand lang fetch` to populate the project-local `.sand-git` cache,
+including transitive revisions. It accepts HTTPS and local `file://` URLs.
+Run `sand lang lock` to record the revisions and content hashes, then commit
+both dependency files. On a fresh checkout, run `sand lang fetch` and use the
+committed lockfile. Checking, building, and editor analysis use the local
+cache and verify its contents against the lockfile.
+
 ## Declarations
 
 | Item | Meaning |

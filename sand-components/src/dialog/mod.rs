@@ -13,7 +13,10 @@
 //! }
 //! ```
 
-use std::sync::{Mutex, OnceLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Mutex, OnceLock},
+};
 
 use crate::function::FunctionRef;
 use crate::registry::DialogId;
@@ -503,6 +506,105 @@ impl DialogBody {
     }
 }
 
+/// One selectable value and its label in a [single-option input](DialogInput).
+#[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogOption", module = "sand::component",
+    summary = "A selectable value in a native dialog input.",
+    context = "Minecraft substitutes its ID into dynamic dialog actions after the player submits the input.",
+    minecraft = "Serializes the option ID, display component, and initial selection flag.",
+    use_when = ["Offering one value in a dialog selector"], avoid_when = ["Creating standalone action buttons"], example = "use sand::component::DialogOption;")]
+#[derive(Debug, Clone)]
+pub struct DialogOption {
+    id: String,
+    display: DialogText,
+    initial: bool,
+}
+
+impl DialogOption {
+    /// Create an option with the submitted value `id` and the visible `display` label.
+    #[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogOption::new", module = "sand::component", kind = "method",
+        summary = "Create one selectable dialog option.",
+        context = "The display component labels the option while the ID becomes the value submitted by the client.",
+        minecraft = "Serializes a single_option entry with an ID and custom display text.",
+        use_when = ["Building a labeled choice for a native dialog selector"], avoid_when = ["Modeling a callback independently of dialog input"], params(id = "Value submitted when chosen.", display = "Text shown to the player."), returns = "A selectable dialog option.",
+        example = r#"use sand::{component::DialogOption, prelude::Text};
+let option = DialogOption::new("short", Text::new("Short route"));"#)]
+    pub fn new(id: impl Into<String>, display: impl Into<DialogText>) -> Self {
+        Self {
+            id: id.into(),
+            display: display.into(),
+            initial: false,
+        }
+    }
+
+    /// Select this option when the dialog opens. At most one option may be initial.
+    #[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogOption::initial", module = "sand::component", kind = "method",
+        summary = "Choose the option selected when the dialog opens.",
+        context = "Each single-option input accepts at most one explicitly selected initial value.",
+        minecraft = "Sets the option's initial flag in native dialog data.",
+        use_when = ["Preselecting a choice in a dialog"], avoid_when = ["Marking several choices in the same input as initial"], returns = "The option marked as the initial value.",
+        example = r#"use sand::{component::DialogOption, prelude::Text};
+let option = DialogOption::new("short", Text::new("Short route")).initial();"#)]
+    pub fn initial(mut self) -> Self {
+        self.initial = true;
+        self
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"id": self.id, "display": self.display.to_json(), "initial": self.initial})
+    }
+}
+
+/// A named native dialog input. The name identifies its value in dynamic actions.
+#[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogInput", module = "sand::component",
+    summary = "A named native dialog input that submits a selected value.",
+    context = "Add the input to a Dialog and reference its key in a dynamic command action.",
+    minecraft = "Serializes a single_option control in the dialog inputs list.",
+    use_when = ["Collecting one choice before a player submits a dialog"], avoid_when = ["Rendering information without an input"], example = "use sand::component::DialogInput;")]
+#[derive(Debug, Clone)]
+pub struct DialogInput {
+    key: String,
+    label: DialogText,
+    options: Vec<DialogOption>,
+}
+
+impl DialogInput {
+    /// Offer a list of values under the given key. The options list must be nonempty.
+    #[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogInput::single_option", module = "sand::component", kind = "method",
+        summary = "Create a dialog input that selects one option.",
+        context = "Each option's ID is submitted under the input key, which must be unique in the dialog.",
+        minecraft = "Builds a native single_option input with the supplied label and entries.",
+        use_when = ["Showing a chooser with predefined choices"], avoid_when = ["Declaring a list of immediate action buttons"], params(key = "Name referenced in dynamic actions.", label = "Text shown beside the input.", options = "Selectable, labeled values."), returns = "A dialog input with one selectable value.",
+        example = r#"use sand::{component::{DialogInput, DialogOption}, prelude::Text};
+let input = DialogInput::single_option("route", Text::new("Route"), [DialogOption::new("short", Text::new("Short route"))]);"#)]
+    pub fn single_option(
+        key: impl Into<String>,
+        label: impl Into<DialogText>,
+        options: impl IntoIterator<Item = DialogOption>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            options: options.into_iter().collect(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "type": "minecraft:single_option",
+            "key": self.key,
+            "label": self.label.to_json(),
+            "options": self.options.iter().map(DialogOption::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn valid_input_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch == '_' || (ch.len_utf16() == 1 && ch.is_alphanumeric()))
+}
+
 // ── DialogAction ──────────────────────────────────────────────────────────────
 
 #[sand_macros::api(
@@ -516,8 +618,8 @@ impl DialogBody {
     use_when = ["Defining a typed advancement, recipe, loot table, worldgen resource, item property, or related datapack component"],
     avoid_when = ["Injecting unchecked JSON when the typed schema can represent the resource"],
     example = "use sand::component::DialogAction;",
-    variants(Callback = "Run a datapack function through Sand's survival-friendly callback dispatcher.", Close = "Close the current dialog.", OpenDialog = "Open another dialog.", OpenUrl = "Open a URL (where server-controlled links are permitted).", RunCommand = "Run a raw command when the button is pressed. This is the explicit raw escape hatch — the command string is never validated. Prefer [`DialogAction::run_function`] for datapack function calls.", RunFunction = "Run a datapack function when the button is pressed.", SuggestCommand = "Fill the chat bar with a command suggestion."),
-    variant_fields(Callback = ["Run a datapack function through Sand's survival-friendly callback dispatcher."], OpenDialog = ["Open another dialog."], OpenUrl = ["Open a URL (where server-controlled links are permitted)."], RunCommand = ["Run a raw command when the button is pressed. This is the explicit raw escape hatch — the command string is never validated. Prefer [`DialogAction::run_function`] for datapack function calls."], RunFunction = ["Run a datapack function when the button is pressed."], SuggestCommand = ["Fill the chat bar with a command suggestion."]),
+    variants(Callback = "Run a datapack function through Sand's survival-friendly callback dispatcher.", Close = "Close the current dialog.", DynamicRunCommand = "Run a command template filled by dialog inputs.", OpenDialog = "Open another dialog.", OpenUrl = "Open a URL (where server-controlled links are permitted).", RunCommand = "Run a raw command when the button is pressed. This is the explicit raw escape hatch — the command string is never validated. Prefer [`DialogAction::run_function`] for datapack function calls.", RunFunction = "Run a datapack function when the button is pressed.", SuggestCommand = "Fill the chat bar with a command suggestion."),
+    variant_fields(Callback = ["Run a datapack function through Sand's survival-friendly callback dispatcher."], DynamicRunCommand = ["A command containing placeholders for values supplied by dialog inputs."], OpenDialog = ["Open another dialog."], OpenUrl = ["Open a URL (where server-controlled links are permitted)."], RunCommand = ["Run a raw command when the button is pressed. This is the explicit raw escape hatch — the command string is never validated. Prefer [`DialogAction::run_function`] for datapack function calls."], RunFunction = ["Run a datapack function when the button is pressed."], SuggestCommand = ["Fill the chat bar with a command suggestion."]),
 )]
 /// An action associated with a dialog button.
 #[derive(Debug, Clone)]
@@ -530,6 +632,10 @@ pub enum DialogAction {
     RunCommand(
         #[doc = "Run a raw command when the button is pressed. This is the explicit raw escape hatch — the command string is never validated. Prefer [`DialogAction::run_function`] for datapack function calls."]
          String,
+    ),
+    /// Run a native command template with dialog inputs substituted by the client.
+    DynamicRunCommand(
+        #[doc = "A command containing placeholders for values supplied by dialog inputs."] String,
     ),
     /// Run a datapack function when the button is pressed.
     ///
@@ -577,6 +683,21 @@ impl DialogAction {
     )]
     pub fn run_command(cmd: impl Into<String>) -> Self {
         Self::RunCommand(cmd.into())
+    }
+
+    /// Run a command template such as `"/trigger route set $(choice)"` on submit.
+    ///
+    /// The client supplies the input values. Gate the resulting command with
+    /// server-side authorization when it changes gameplay state.
+    #[sand_macros::api(registry = sand_api_contract, path = "sand::component::DialogAction::dynamic_run_command", module = "sand::component", kind = "method",
+        summary = "Run a command template using dialog input values.",
+        context = "Each template placeholder names an input in the rendered dialog. The resulting command runs with the player's permissions.",
+        minecraft = "Serializes the native dynamic/run_command action.",
+        use_when = ["Submitting a dialog choice to a guarded trigger"], avoid_when = ["Running a fixed command that uses no dialog inputs"], params(template = "Command template with native dollar-parenthesis placeholders."), returns = "A dynamic dialog button action.",
+        example = r#"use sand::component::DialogAction;
+let submit = DialogAction::dynamic_run_command("/trigger route set $(choice)");"#)]
+    pub fn dynamic_run_command(template: impl Into<String>) -> Self {
+        Self::DynamicRunCommand(template.into())
     }
 
     /// Run a datapack function when the button is pressed.
@@ -749,6 +870,9 @@ impl DialogAction {
 
     pub(crate) fn to_json(&self) -> Option<Value> {
         Some(match self {
+            Self::DynamicRunCommand(template) => {
+                json!({"type": "minecraft:dynamic/run_command", "template": template})
+            }
             Self::RunCommand(c) => json!({"type": "minecraft:run_command", "command": c}),
             Self::RunFunction(path) => {
                 json!({"type": "minecraft:run_command", "command": format!("/function {path}")})
@@ -789,6 +913,20 @@ impl DialogAction {
             Self::OpenDialog(target) => validate_resource_ref(target).map_err(|message| {
                 build_error(format!("invalid dialog reference `{target}`: {message}"))
             }),
+            Self::DynamicRunCommand(template) => {
+                let mut placeholders = template.split("$(").skip(1).peekable();
+                if placeholders.peek().is_none()
+                    || !placeholders.all(|part| {
+                        part.split_once(')')
+                            .is_some_and(|(key, _)| valid_input_key(key))
+                    })
+                {
+                    return Err(build_error(
+                        "dynamic command requires valid $(input) placeholders".to_owned(),
+                    ));
+                }
+                Ok(())
+            }
             Self::RunCommand(_) | Self::SuggestCommand(_) | Self::OpenUrl(_) | Self::Close => {
                 Ok(())
             }
@@ -1004,6 +1142,7 @@ pub struct Dialog {
     kind: DialogKind,
     title: Option<DialogText>,
     body: Vec<DialogBody>,
+    inputs: Vec<DialogInput>,
     buttons: Vec<DialogButton>,
     pause: bool,
     external_title: bool,
@@ -1136,6 +1275,7 @@ impl Dialog {
             kind,
             title: None,
             body: vec![],
+            inputs: vec![],
             buttons: vec![],
             pause: false,
             external_title: false,
@@ -1181,6 +1321,19 @@ impl Dialog {
     )]
     pub fn body(mut self, body: DialogBody) -> Self {
         self.body.push(body);
+        self
+    }
+
+    /// Append a named input whose value can be used by the dialog's dynamic actions.
+    #[sand_macros::api(registry = sand_api_contract, path = "sand::component::Dialog::input", module = "sand::component", kind = "method",
+        summary = "Add an input to a native dialog.",
+        context = "Input keys are unique within the dialog and identify the values available to dynamic actions.",
+        minecraft = "Adds a typed input to the dialog inputs list.",
+        use_when = ["Collecting a selected value in a dialog"], avoid_when = ["Building a dialog that requires no player input"], params(input = "The typed input displayed by this dialog."), returns = "The dialog with the input appended.",
+        example = r#"use sand::component::{Dialog, DialogInput};
+fn add_input(dialog: Dialog, input: DialogInput) -> Dialog { dialog.input(input) }"#)]
+    pub fn input(mut self, input: DialogInput) -> Self {
+        self.inputs.push(input);
         self
     }
 
@@ -1269,6 +1422,14 @@ impl Dialog {
         }
         if !self.body.is_empty() {
             v["body"] = json!(self.body.iter().map(|b| b.to_json()).collect::<Vec<_>>());
+        }
+        if !self.inputs.is_empty() {
+            v["inputs"] = json!(
+                self.inputs
+                    .iter()
+                    .map(DialogInput::to_json)
+                    .collect::<Vec<_>>()
+            );
         }
         match self.kind {
             DialogKind::Notice => {
@@ -1402,6 +1563,40 @@ impl DatapackComponent for Dialog {
             }
         }
 
+        let mut input_keys = BTreeSet::new();
+        for (index, input) in self.inputs.iter().enumerate() {
+            let path = format!("inputs[{index}]");
+            if !valid_input_key(&input.key) || !input_keys.insert(&input.key) {
+                return Err(field_error(
+                    &format!("{path}.key"),
+                    "expected a unique dialog input key of letters, digits, or underscores"
+                        .to_owned(),
+                ));
+            }
+            input
+                .label
+                .validate(&format!("{path}.label"))
+                .map_err(map_error)?;
+            if input.options.is_empty() {
+                return Err(field_error(
+                    &format!("{path}.options"),
+                    "single-option inputs require at least one option".to_owned(),
+                ));
+            }
+            if input.options.iter().filter(|option| option.initial).count() > 1 {
+                return Err(field_error(
+                    &format!("{path}.options"),
+                    "at most one option may be initial".to_owned(),
+                ));
+            }
+            for (index, option) in input.options.iter().enumerate() {
+                option
+                    .display
+                    .validate(&format!("{path}.options[{index}].display"))
+                    .map_err(map_error)?;
+            }
+        }
+
         for (index, button) in self.buttons.iter().enumerate() {
             button
                 .label
@@ -1508,6 +1703,81 @@ mod tests {
 
     fn function_id(value: &str) -> FunctionId {
         value.parse().expect("test function resource location")
+    }
+
+    #[test]
+    fn selection_and_dynamic_submission_export_through_the_dialog_model() {
+        let dialog = Dialog::multi_action_local("route")
+            .title("Choose a route")
+            .input(DialogInput::single_option(
+                "choice",
+                "Route",
+                [
+                    DialogOption::new("10", "Scenic"),
+                    DialogOption::new("20", "Direct").initial(),
+                ],
+            ))
+            .button(
+                DialogButton::new("Done").action(DialogAction::dynamic_run_command(
+                    "/trigger route set $(choice)",
+                )),
+            );
+        let crate::ComponentContent::Json(content) = dialog.try_content().unwrap() else {
+            panic!("dialogs export JSON resources");
+        };
+        assert_eq!(
+            content,
+            json!({
+                "type": "minecraft:multi_action",
+                "title": {"text": "Choose a route"},
+                "inputs": [{
+                    "type": "minecraft:single_option", "key": "choice", "label": {"text": "Route"},
+                    "options": [
+                        {"id": "10", "display": {"text": "Scenic"}, "initial": false},
+                        {"id": "20", "display": {"text": "Direct"}, "initial": true},
+                    ],
+                }],
+                "actions": [{"label": {"text": "Done"}, "action": {
+                    "type": "minecraft:dynamic/run_command", "template": "/trigger route set $(choice)",
+                }}],
+            })
+        );
+    }
+
+    #[test]
+    fn invalid_selection_inputs_and_templates_report_their_fields() {
+        let dialog = Dialog::multi_action_local("route").button(DialogButton::new("Done"));
+        let option = DialogOption::new("10", "Scenic").initial();
+        let selection = DialogInput::single_option("route", "Route", [option.clone()]);
+        for (invalid, field) in [
+            (
+                dialog
+                    .clone()
+                    .input(DialogInput::single_option("route", "Route", [])),
+                "inputs[0].options",
+            ),
+            (
+                dialog.clone().input(DialogInput::single_option(
+                    "route",
+                    "Route",
+                    [option.clone(), option],
+                )),
+                "inputs[0].options",
+            ),
+            (
+                dialog.clone().input(selection.clone()).input(selection),
+                "inputs[1].key",
+            ),
+            (
+                dialog.button(DialogButton::new("Submit").action(
+                    DialogAction::dynamic_run_command("/trigger route set $(choice"),
+                )),
+                "buttons[1].action",
+            ),
+        ] {
+            let error = invalid.try_content().unwrap_err().to_string();
+            assert!(error.contains(field), "{error}");
+        }
     }
 
     #[test]

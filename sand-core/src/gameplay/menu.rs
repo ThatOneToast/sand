@@ -8,44 +8,10 @@ use crate::{
 };
 use sand_commands::{CommandError, CommandResult, ObjectiveName, TextComponent};
 use sand_components::{
-    ResourceLocation,
-    dialog::{Dialog, DialogAction, DialogButton},
+    DatapackComponent, ResourceLocation,
+    dialog::{Dialog, DialogAction, DialogButton, DialogInput, DialogOption},
 };
 use std::{collections::BTreeMap, sync::Arc};
-
-fn selection_dialog(
-    dialog: &Dialog,
-    label: &TextComponent,
-    choices: Vec<(usize, TextComponent)>,
-) -> serde_json::Value {
-    use serde_json::{Value, json};
-    let component = |text: &TextComponent| {
-        serde_json::from_str::<Value>(&text.to_string()).expect("valid rich text")
-    };
-    let options = choices
-        .into_iter()
-        .enumerate()
-        .map(|(index, (choice, text))| {
-            json!({
-                "id": format!("$(a{choice})"),
-                "display": component(&text),
-                "initial": index == 0,
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut json = dialog.to_json();
-    json["inputs"] = json!([{
-        "type": "minecraft:single_option",
-        "key": "choice",
-        "label": component(label),
-        "options": options,
-    }]);
-    json["actions"] = json!([{
-        "label": { "translate": "gui.done" },
-        "action": { "type": "minecraft:dynamic/run_command", "template": "$(template)" },
-    }]);
-    json
-}
 
 #[derive(Clone)]
 struct Choice {
@@ -646,16 +612,31 @@ impl Menu {
                 if definition.next.is_some() {
                     buttons.push((next, TextComponent::literal("Next")));
                 }
-                let json = if let Some(label) = &self.select_label {
-                    selection_dialog(&dialog, label, buttons)
+                if let Some(label) = &self.select_label {
+                    let options = buttons
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (choice, text))| {
+                            let option = DialogOption::new(format!("$(a{choice})"), text);
+                            if index == 0 { option.initial() } else { option }
+                        });
+                    dialog = dialog
+                        .input(DialogInput::single_option("choice", label, options))
+                        .button(
+                            DialogButton::new(TextComponent::translate("gui.done"))
+                                .action(DialogAction::dynamic_run_command("$(template)")),
+                        );
                 } else {
                     for (i, label) in buttons {
                         dialog = dialog.button(DialogButton::new(label).action(
                             DialogAction::run_command(format!("/trigger {trigger} set $(a{i})")),
                         ));
                     }
-                    dialog.to_json()
-                };
+                }
+                dialog
+                    .validate()
+                    .map_err(|error| CommandError::new("menu", "dialog", error.to_string()))?;
+                let json = dialog.to_json();
                 lines.push(format!("$dialog show @s {json}"));
             }
             _ if part.starts_with("body_") => {

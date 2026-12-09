@@ -186,6 +186,31 @@ fn uri(path: &str) -> String {
     format!("file://{path}")
 }
 
+#[test]
+fn portable_binding_diagnostic_highlights_the_invalid_value() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap().join("pack.sand");
+    let source = r#"#![pack(namespace = "probe", minecraft = "26.2")]
+entity state Health { current: float = 8.0 }
+archetype Spider {
+    entity: Entity::Spider,
+    components: [Health],
+    bindings: [{ health: Health.current }],
+}
+"#;
+    let client = Client::start();
+    client.open(root.to_str().unwrap(), source);
+    let published = client.diagnostics(1);
+    let errors = &published[0].1;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "backend/SAND_PROGRAM_RESOURCE");
+    assert_eq!(
+        errors[0]["range"]["start"],
+        position(source, "Health.current")
+    );
+    client.shutdown();
+}
+
 fn position(text: &str, needle: &str) -> Value {
     let offset = text.find(needle).unwrap();
     let line = text[..offset].matches('\n').count();

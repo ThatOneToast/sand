@@ -861,12 +861,33 @@ impl Cx {
                 let Some(archetype) = self.data_archetype(module, file, location, get) else {
                     return;
                 };
-                self.pointers.push((
-                    module_id,
-                    format!("/archetypes/{}", out.archetypes.len()),
-                    file,
-                    data.name.span,
-                ));
+                let pointer = format!("/archetypes/{}", out.archetypes.len());
+                if let Some(field) = get("bindings")
+                    && let DataValue::Array(entries, _) = &field.value
+                {
+                    for (index, entry) in entries.iter().enumerate() {
+                        let binding = format!("{pointer}/bindings/{index}");
+                        if let DataValue::Object(fields, _) = entry {
+                            for field in fields {
+                                let name = if field.key.name == "health" {
+                                    "value"
+                                } else {
+                                    &field.key.name
+                                };
+                                self.pointers.push((
+                                    module_id.clone(),
+                                    format!("{binding}/{name}"),
+                                    file,
+                                    field.value.span(),
+                                ));
+                            }
+                        }
+                        self.pointers
+                            .push((module_id.clone(), binding, file, entry.span()));
+                    }
+                }
+                self.pointers
+                    .push((module_id, pointer, file, data.name.span));
                 out.archetypes.push(archetype);
             }
             DataKind::Vfx => {

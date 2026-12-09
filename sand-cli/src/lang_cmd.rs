@@ -342,6 +342,9 @@ pub fn run(args: LangArgs) -> Result<()> {
         Command::Check(input) => {
             let analysis = analyze(&input.path)?;
             let diagnostics = report(&analysis)?;
+            analysis
+                .validate_portable()
+                .map_err(|errors| report_compilation_errors(&analysis, errors))?;
             println!(
                 "{} {} ({diagnostics})",
                 "Checked".green().bold(),

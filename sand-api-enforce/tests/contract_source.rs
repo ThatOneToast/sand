@@ -514,7 +514,7 @@ fn repository_contract_sources_are_the_actual_authored_declarations() {
     // owned NBT text and the text constructor add 44 contracted source items.
     // Related capture, source locations, mounting, waits, and world operations add 43 items.
     // Named wait cancellation adds two fields to the portable actions.
-    assert_eq!(declarations.len(), 6_044);
+    assert_eq!(declarations.len(), 6_045);
     for path in [
         "sand::advanced::compiler::NoiseTerrain",
         "sand::advanced::compiler::ArchetypeBinding",
@@ -538,6 +538,7 @@ fn repository_contract_sources_are_the_actual_authored_declarations() {
         "sand::advanced::compiler::Action::CancelWaits::server",
         "sand::advanced::compiler::State::migrations",
         "sand::advanced::compiler::Compiler::compile_with_command_sources",
+        "sand::advanced::compiler::Compiler::validate",
         "sand::advanced::compiler::TextPart::Stored",
         "sand::text::TextComponent::nbt",
     ] {

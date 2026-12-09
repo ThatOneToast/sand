@@ -559,6 +559,18 @@ impl Analysis {
             .map_err(|errors| errors.iter().map(|e| self.map_backend(e)).collect())
     }
 
+    /// Run portable model and target-profile validation without emitting pack resources.
+    ///
+    /// Frontend errors take precedence when analysis could not produce a portable
+    /// program. Portable diagnostics use the same authored spans as compilation.
+    pub fn validate_portable(&self) -> Result<(), Vec<Diagnostic>> {
+        let Some(program) = &self.program else {
+            return Err(self.diagnostics.clone());
+        };
+        pc::Compiler::validate(program)
+            .map_err(|errors| errors.iter().map(|e| self.map_backend(e)).collect())
+    }
+
     fn map_backend(&self, error: &pc::Diagnostic) -> Diagnostic {
         let located = error
             .origin

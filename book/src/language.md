@@ -72,7 +72,9 @@ runs.
    choose the printed `zed-sand` folder. Zed compiles it with Rust (rustup).
 
 Open any `.sand` file to start the server. Sand finds the package by walking
-up from the file to the nearest `pack.sand`. If `sand` is not on Zed's `PATH`,
+up from the file to the nearest `pack.sand`. A standalone library starts at
+`lib.sand` and uses the host pack's context when that host is open in the
+workspace. If `sand` is not on Zed's `PATH`,
 point Zed at it in `settings.json`:
 
 ```json
@@ -608,7 +610,7 @@ paused continuation. When the adapter stops, it captures the named scalar
 locals from the pending continuations it finds at that site. Each invocation
 has a stable thread and local scope while it is paused. Continue on an
 invocation thread releases just that invocation. Continue on the Sand datapack
-thread releases the paused site. The scopes keep showing their snapshots while
+thread releases all currently paused invocations. The scopes keep showing their snapshots while
 Minecraft ticks.
 
 Build with `sand lang build --break-file pack.sand` and pass
@@ -3066,7 +3068,7 @@ command and State models as Rust. Today the language covers:
 | Area | Language | Rust-only for now |
 | --- | --- | --- |
 | State | player, global, and entity State; scalars, records, strings, arrays, vectors, timers, clamps, flows, impl methods, and ordered migrations | derived values and general lifecycle hooks |
-| Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
+| Logic | recursive functions, borrowed method receivers, disjoint mutable borrows, read-only and writable slices, generics, static traits, function values, owned closures, destructuring and `let … else`, value-producing `match`, loops, casts, and entity/player waits inside branches, statement matches and local loops | Rust compile-time metaprogramming and richer owned tasks |
 | Players and entities | loops and queries with NBT and score filters, retained identities and relationships, attributed damage, mounts, teleportation, attributes, checked NBT reads, effects with runtime durations, items, inventory counts, equipment slots, non-player velocity, experience, and State archetype lifecycles with native flag, mob health, attribute, equipment, and effect bindings | broader archetype property and lifecycle policies |
 | Events | join, first join, death, kills (by type), killed by, item use, crafting, pickups, mining, jumping, dropping, sleeping, damage taken/dealt, movement, burning, and health transitions, custom events with payloads, same-cycle payload forwarding, predicate guards, authored advancement completion, and temporal event composition | additional native triggers and tracked changes |
 | World | block placement, reads and cloning, time, weather, dimension and biome tests, scoped calls, flat and noise dimensions with fixed, checkerboard, vanilla, or sampled climate biome sources, dimension rules, biome climate and spawn tables, cave carvers, conditional terrain materials, ore veins, disks and outcrops, structure templates, jigsaw pools and structure sets, typed block data literals and copies | additional terrain feature and placement families |

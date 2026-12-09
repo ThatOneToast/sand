@@ -1422,7 +1422,7 @@ pub struct HudBossBar {
  minecraft = "Lowers through the native Menu system to paginated dialog buttons with generation-bound input.",
  use_when = ["Offering a player a bounded list of gameplay actions"],
  avoid_when = ["Showing a fixed dismissible message; use NoticeDialog"],
- fields(id = "Menu identity.", title = "Static rich title.", ticks = "Positive number of online ticks before expiration.", page_size = "Optional number of choices per page, from 1 to 64.", choices = "Ordered buttons in the main view.", views = "Named secondary views.", start = "Initial view, which defaults to main.", while_open = "Optional score that must equal one throughout a session."),
+ fields(id = "Menu identity.", title = "Static rich title.", ticks = "Positive number of online ticks before expiration.", page_size = "Optional number of choices per page, from 1 to 64.", select = "Optional label that presents each page as a guarded single-option input.", choices = "Ordered choices in the main view.", views = "Named secondary views.", start = "Initial view, which defaults to main.", while_open = "Optional score that must equal one throughout a session."),
  example = "use sand::advanced::compiler::MenuDefinition;",
 )]
 pub struct MenuDefinition {
@@ -1436,6 +1436,9 @@ pub struct MenuDefinition {
     /// Optional count of choices per page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_size: Option<u32>,
+    /// Present the page's choices as a native selection input with this label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<Vec<TextPart>>,
     /// Buttons in authored order.
     pub choices: Vec<MenuChoice>,
     /// Additional views in declaration order.

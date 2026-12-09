@@ -537,10 +537,17 @@ Tests can send native player input during that interval. For example,
 `input = [move_player(at = 2, player = 1, x = 2.5, y = 80, z = 0.5)]`
 sends a movement packet after two elapsed ticks. Use
 `attack(at = 3, player = 1, target = "00000000-0000-0000-0000-000000000001")`
-to attack an entity the client is tracking. Use
+to attack an entity the client is tracking. Use `tag = "fixture_target"` in
+place of `target` to resolve one loaded entity with that fixture tag. Use
 `select_hotbar(at = 2, player = 1, slot = 2)` to select a zero-based hotbar slot
 and `use_item(at = 6, player = 1, hand = mainhand)` to use the selected item.
-The hand defaults to `mainhand` and can also be `offhand`. Actions use
+`swap_inventory(at = 2, player = 1, slot = 9, hotbar = 2)` performs a native
+hotbar swap in the player's inventory. Slots `9..=35` address the main
+inventory and `36..=44` address its hotbar.
+The hand defaults to `mainhand` and can also be `offhand`.
+`choose_menu(at = 10, player = 1, index = 0)` selects a zero-based visible
+choice from that player's active Sand menu. The normal player-owned menu
+authorization still runs on the server. Actions use
 one-based player numbers. The provided fixture client uses a temporary control directory
 specified by `SAND_TEST_CONTROL` to acknowledge packet transmission.
 Provide `--jar path/to/server.jar` for an existing server artifact. The runner
@@ -2801,6 +2808,10 @@ unloaded chunks. See the [training sparks example](../../examples/lang_projectil
 
 Use `menu` for a native dialog with gameplay choices. A button can call a
 parameterless function as the selecting player, enter another view, or do both.
+Set `select: "Available routes"` to present those same choices in a native
+single-option input with a Done button. Each option carries its own session
+token, and submitting it uses the same player authorization and expiry checks
+as pressing an ordinary menu button.
 
 ```rust,ignore
 menu CampSupplies {

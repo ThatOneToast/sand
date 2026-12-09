@@ -46,6 +46,32 @@ fn native_menu_resources_keep_page_order_labels_and_callback_targets() {
 }
 
 #[test]
+fn menu_selection_uses_the_same_generation_tokens_as_buttons() {
+    let analysis =
+        analyze_one(&MENU.replace("ticks: 200,", "ticks: 200, select: \"Choose supplies\","));
+    let pack = compile(&analysis);
+    let id = "scout/function/__sand_system/lifetime/supplies/menu_";
+    let rendered = function(&pack, &format!("{id}show_0"));
+    let dialog: serde_json::Value =
+        serde_json::from_str(rendered.strip_prefix("$dialog show @s ").unwrap()).unwrap();
+    assert_eq!(dialog["inputs"][0]["type"], "minecraft:single_option");
+    assert_eq!(dialog["inputs"][0]["options"][0]["id"], "$(a0)");
+    assert!(
+        dialog["inputs"][0]["options"][1]["display"]
+            .to_string()
+            .contains("Next")
+    );
+    assert_eq!(
+        dialog["actions"][0]["action"]["type"],
+        "minecraft:dynamic/run_command"
+    );
+    assert_eq!(dialog["actions"][0]["action"]["template"], "$(template)");
+    let page = function(&pack, &format!("{id}page_0"));
+    assert!(page.contains("menu.a0 int 1 run scoreboard players get @s"));
+    assert!(page.contains("set $(choice)\""));
+}
+
+#[test]
 fn menus_validate_bounds_and_parameterless_actions() {
     for (from, to, expected) in [
         ("ticks: 200", "ticks: 0", "expected a value from 1"),

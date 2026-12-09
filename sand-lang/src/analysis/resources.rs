@@ -783,6 +783,8 @@ impl Cx {
                 let page_size = get("page_size")
                     .and_then(|field| self.data_int(module, file, &field.value, 1, 64))
                     .map(|value| value as u32);
+                let select =
+                    get("select").and_then(|field| self.data_text(module, file, &field.value));
                 let Some(choices) = get("choices")
                     .and_then(|field| self.data_menu_choices(module, file, &field.value))
                 else {
@@ -812,6 +814,7 @@ impl Cx {
                     title,
                     ticks: ticks as u32,
                     page_size,
+                    select,
                     choices,
                     views,
                     start,

@@ -23,6 +23,16 @@
         "null"
       ]
     },
+    "select": {
+      "description": "Present the page's choices as a native selection input with this label.",
+      "items": {
+        "$ref": "defs-TextPart.schema.json"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "start": {
       "description": "Initial view name. Omission selects the main view.",
       "type": [

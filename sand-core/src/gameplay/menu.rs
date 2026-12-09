@@ -13,6 +13,40 @@ use sand_components::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+fn selection_dialog(
+    dialog: &Dialog,
+    label: &TextComponent,
+    choices: Vec<(usize, TextComponent)>,
+) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let component = |text: &TextComponent| {
+        serde_json::from_str::<Value>(&text.to_string()).expect("valid rich text")
+    };
+    let options = choices
+        .into_iter()
+        .enumerate()
+        .map(|(index, (choice, text))| {
+            json!({
+                "id": format!("$(a{choice})"),
+                "display": component(&text),
+                "initial": index == 0,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut json = dialog.to_json();
+    json["inputs"] = json!([{
+        "type": "minecraft:single_option",
+        "key": "choice",
+        "label": component(label),
+        "options": options,
+    }]);
+    json["actions"] = json!([{
+        "label": { "translate": "gui.done" },
+        "action": { "type": "minecraft:dynamic/run_command", "template": "$(template)" },
+    }]);
+    json
+}
+
 #[derive(Clone)]
 struct Choice {
     label: TextComponent,
@@ -49,6 +83,7 @@ pub struct Menu {
     valid: Option<Condition>,
     choices: Vec<Choice>,
     page_size: usize,
+    select_label: Option<TextComponent>,
     pub(super) object: Option<(ResourceLocation, f32)>,
 }
 impl Menu {
@@ -71,8 +106,14 @@ example = "use sand::systems::Menu;")]
             valid: None,
             choices: vec![],
             page_size: 64,
+            select_label: None,
             object: None,
         }
+    }
+
+    pub(crate) fn select_input(mut self, label: TextComponent) -> Self {
+        self.select_label = Some(label);
+        self
     }
     /// Append a visible choice, its authoritative player-context guard and action.
     /// The callback executes as the choosing player. Unbound menus use the
@@ -574,6 +615,13 @@ impl Menu {
                     format!("execute store result storage {id} menu.a{i} int 1 run scoreboard players get @s {}", token(i)),
                 ]);
                 }
+                if self.select_label.is_some() {
+                    // Substituting this string from storage preserves the
+                    // client's input placeholder through the server macro.
+                    lines.push(format!(
+                        "data modify storage {id} menu.template set value \"/trigger {trigger} set $(choice)\""
+                    ));
+                }
                 lines.extend([
                     format!(
                         "function {} with storage {id} menu",
@@ -598,12 +646,17 @@ impl Menu {
                 if definition.next.is_some() {
                     buttons.push((next, TextComponent::literal("Next")));
                 }
-                for (i, label) in buttons {
-                    dialog = dialog.button(DialogButton::new(label).action(
-                        DialogAction::run_command(format!("/trigger {trigger} set $(a{i})")),
-                    ));
-                }
-                lines.push(format!("$dialog show @s {}", dialog.to_json()));
+                let json = if let Some(label) = &self.select_label {
+                    selection_dialog(&dialog, label, buttons)
+                } else {
+                    for (i, label) in buttons {
+                        dialog = dialog.button(DialogButton::new(label).action(
+                            DialogAction::run_command(format!("/trigger {trigger} set $(a{i})")),
+                        ));
+                    }
+                    dialog.to_json()
+                };
+                lines.push(format!("$dialog show @s {json}"));
             }
             _ if part.starts_with("body_") => {
                 let i: usize = part[5..].parse().expect("registered callback");

@@ -2363,6 +2363,9 @@ impl Lower<'_> {
         if let Some(size) = menu.page_size {
             definition = definition.page_size(size as usize);
         }
+        if let Some(label) = &menu.select {
+            definition = definition.select_input(static_text_component(label, &self.holders));
+        }
         if let Some(score) = &menu.while_open {
             definition = definition.while_open(self.flag_condition(score));
         }

@@ -335,6 +335,7 @@ pub fn run(args: LangArgs) -> Result<()> {
         Command::Lock(input) => {
             let root = package_root(&input.path)?;
             let package = sand_lang::load_for_lock(&root, &DiskFiles);
+            git_dependencies::verify(&package)?;
             let analysis = sand_lang::analyze(package);
             report(&analysis)?;
             let lock = root.with_file_name(sand_lang::DEPENDENCY_LOCK);

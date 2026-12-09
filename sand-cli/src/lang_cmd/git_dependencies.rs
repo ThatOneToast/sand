@@ -12,6 +12,7 @@ pub(super) fn fetch(root: &Path) -> Result<Package> {
         let package = load_for_lock(root, &DiskFiles);
         let missing = package.missing_git_libraries();
         if missing.is_empty() {
+            verify(&package)?;
             return Ok(package);
         }
         count += missing.len();
@@ -20,6 +21,32 @@ pub(super) fn fetch(root: &Path) -> Result<Package> {
             fetch_one(destination, library)?;
         }
     }
+}
+
+pub(super) fn verify(package: &Package) -> Result<()> {
+    for (directory, library) in package.cached_git_libraries() {
+        let commit = git(directory, &["rev-parse", "--verify", "HEAD"])?;
+        ensure!(
+            std::str::from_utf8(&commit)?.trim() == library.rev,
+            "cached library {} is not at its declared revision",
+            directory.display()
+        );
+        let changes = git(
+            directory,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignored=matching",
+            ],
+        )?;
+        ensure!(
+            changes.is_empty(),
+            "cached Git library {} has local changes",
+            directory.display()
+        );
+    }
+    Ok(())
 }
 
 fn fetch_one(destination: &Path, library: &GitLibrary) -> Result<()> {

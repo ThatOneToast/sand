@@ -93,6 +93,8 @@ fn git_dependencies_fetch_transitively_and_check_against_the_offline_lock() {
         !success && error.contains("dependency contents changed"),
         "{error}"
     );
+    let (success, error) = run("lock");
+    assert!(!success && error.contains("has local changes"), "{error}");
 }
 
 #[test]

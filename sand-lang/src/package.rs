@@ -170,6 +170,17 @@ impl Package {
         &self.missing_git
     }
 
+    /// Local Git checkouts used by the resolved package and their declared sources.
+    ///
+    /// The offline loader checks source and asset hashes from the lockfile.
+    /// Hosts can also verify checkout revisions before creating a new lockfile.
+    pub fn cached_git_libraries(&self) -> impl Iterator<Item = (&Path, &GitLibrary)> {
+        self.git_libraries.iter().map(|(&module, library)| {
+            let entry = &self.files[self.module(module).file.0].path;
+            (entry.parent().expect("library directory"), library)
+        })
+    }
+
     /// Files owned by the pack itself. Dependencies are read-only to the formatter.
     pub fn owned_files(&self) -> impl Iterator<Item = &SourceData> {
         let files = self
